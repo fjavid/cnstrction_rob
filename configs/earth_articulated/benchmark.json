@@ -1,0 +1,9 @@
+{
+  "extends": "nominal.json",
+  "visualization": {
+    "viewer": "null"
+  },
+  "simulation": {
+    "hold_s": 0.8
+  }
+}

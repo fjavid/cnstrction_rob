@@ -1,0 +1,23 @@
+{
+  "voxel_size": 0.025,
+  "dt": 0.01,
+  "density": 1600.0,
+  "friction": 0.68,
+  "collider_friction": 0.4,
+  "young_modulus": 1000000000000000.0,
+  "max_iterations": 50,
+  "tolerance": 0.0,
+  "collider_basis": "pic27",
+  "cells_per_world": 8192,
+  "bed_size": [0.6, 0.3, 0.2],
+  "bucket_size": [0.18, 0.15, 0.12],
+  "plate_thickness": 0.015,
+  "settle_seconds": 0.6,
+  "phase_seconds": [0.7, 1.0, 0.7, 0.6, 0.6],
+  "parameter_names": ["depth_m", "cut_angle_rad", "drag_m"],
+  "parameter_bounds": [[0.07, 0.12], [0.0872664626, 0.3490658504], [0.12, 0.24]],
+  "baseline_parameters": [0.095, 0.2181661565, 0.18],
+  "objective_scales": [0.5, 25.0, 400.0],
+  "objective_weights": [1.0, 0.1, 0.1],
+  "seed": 42
+}

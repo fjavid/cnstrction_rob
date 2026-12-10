@@ -1,0 +1,10 @@
+{
+  "extends": "nominal.json",
+  "simulation": {
+    "grid_spacing_m": 0.03,
+    "mpm_dt_s": 0.0025,
+    "rigid_dt_s": 0.000625,
+    "mpm_iterations": 100,
+    "cells_per_world": 32768
+  }
+}

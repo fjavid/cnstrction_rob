@@ -1,0 +1,12 @@
+{
+  "duration": 4.0,
+  "control_hz": 50,
+  "substeps": 10,
+  "world_count": 1,
+  "seed": 0,
+  "kp": 500.0,
+  "kd": 50.0,
+  "amplitude": 0.5,
+  "frequency_hz": 0.25,
+  "warmup_frames": 5
+}

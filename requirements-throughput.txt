@@ -1,0 +1,5 @@
+# Additional measurement tools; install in the existing .venv.
+psutil==7.2.2
+nvidia-ml-py==13.615.71
+nvtx==0.2.17
+cupy-cuda12x==13.6.0

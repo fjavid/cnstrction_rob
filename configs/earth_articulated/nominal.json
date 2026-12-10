@@ -1,0 +1,352 @@
+{
+  "simulation": {
+    "device": "cuda:0",
+    "seed": 42,
+    "world_count": 1,
+    "rigid_dt_s": 0.00125,
+    "mpm_dt_s": 0.005,
+    "settle_s": 0.6,
+    "hold_s": 2.8,
+    "grid_spacing_m": 0.04,
+    "particles_per_cell": 8,
+    "mpm_iterations": 50,
+    "cells_per_world": 16384,
+    "cuda_graph": true,
+    "feedback": true,
+    "collider_mobility": "articulated_effective",
+    "rigid_iterations": 20,
+    "rigid_ls_iterations": 5,
+    "rigid_constraint_capacity": 64,
+    "rigid_contact_capacity": 64,
+    "proxy_rewind": true,
+    "maximum_closed_wall_crossing_mass_kg": 0.0,
+    "maximum_bucket_wall_penetration_m": 0.00625
+  },
+  "soil": {
+    "bed_size_m": [
+      0.9,
+      0.5,
+      0.25
+    ],
+    "density_kg_m3": 1600.0,
+    "young_modulus_pa": 1000000000000000.0,
+    "poisson_ratio": 0.3,
+    "friction": 0.68,
+    "collider_friction": 0.4,
+    "yield_pressure_pa": 1000000000000.0,
+    "yield_stress_pa": 0.0,
+    "tensile_yield_ratio": 0.0,
+    "hardening": 0.0,
+    "dilatancy": 0.0,
+    "wall_margin_m": 0.1,
+    "wall_height_m": 0.4,
+    "wall_thickness_m": 0.025
+  },
+  "excavator": {
+    "asset": "procedural",
+    "base_pose_xyz_m": [
+      -0.7,
+      0.0,
+      0.48
+    ],
+    "link_lengths_m": [
+      0.75,
+      0.55
+    ],
+    "link_cross_sections_m": [
+      [
+        0.12,
+        0.12
+      ],
+      [
+        0.1,
+        0.1
+      ]
+    ],
+    "link_masses_kg": [
+      35.0,
+      18.0,
+      8.0
+    ],
+    "bucket_size_m": [
+      0.24,
+      0.25,
+      0.22
+    ],
+    "wall_thickness_m": 0.025,
+    "joint_limits_deg": [
+      [
+        -85,
+        30
+      ],
+      [
+        8,
+        145
+      ],
+      [
+        -110,
+        100
+      ]
+    ],
+    "joint_velocity_limits_rad_s": [
+      2.0,
+      2.5,
+      3.0
+    ],
+    "joint_acceleration_limits_rad_s2": [
+      8,
+      10,
+      15
+    ],
+    "torque_limits_nm": [
+      2400,
+      1500,
+      600
+    ],
+    "kp": [
+      60000,
+      36000,
+      7500
+    ],
+    "kd": [
+      1905.255888325765,
+      779.4228634059947,
+      103.92304845413263
+    ],
+    "gravity_compensation": true,
+    "ik_seed_rad": [
+      -0.6,
+      1.0,
+      0.0
+    ],
+    "acceleration_limit_scope": "reference_only",
+    "joint_limits_rad": [
+      [
+        -1.4835298641951802,
+        0.5235987755982988
+      ],
+      [
+        0.13962634015954636,
+        2.530727415391778
+      ],
+      [
+        -1.9198621771937625,
+        1.7453292519943295
+      ]
+    ]
+  },
+  "hydraulics": {
+    "mode": "quasistatic_limited",
+    "pump_architecture": "shared_load_sensing_approx",
+    "bore_diameter_m": [
+      0.05,
+      0.045,
+      0.04
+    ],
+    "rod_diameter_m": [
+      0.028,
+      0.025,
+      0.022
+    ],
+    "pressure_limit_pa": 18000000,
+    "return_pressure_pa": 200000,
+    "minimum_inlet_pressure_pa": 300000,
+    "valve_margin_pa": 500000,
+    "pump_efficiency": 0.85,
+    "total_flow_limit_m3_s": 0.0008,
+    "cylinder_flow_limits_m3_s": [
+      0.00045,
+      0.00035,
+      0.0003
+    ],
+    "cylinder_speed_limits_m_s": [
+      0.3,
+      0.3,
+      0.3
+    ],
+    "stroke_bounds_m": [
+      [
+        0.25,
+        0.6
+      ],
+      [
+        0.15,
+        0.62
+      ],
+      [
+        0.07,
+        0.4
+      ]
+    ],
+    "parent_pins_m": [
+      [
+        0,
+        0,
+        -0.22
+      ],
+      [
+        -0.3,
+        0,
+        0
+      ],
+      [
+        -0.08,
+        0,
+        0.18
+      ]
+    ],
+    "child_pins_m": [
+      [
+        0.35,
+        0,
+        0
+      ],
+      [
+        0.3,
+        0,
+        0
+      ],
+      [
+        -0.18,
+        0,
+        0
+      ]
+    ],
+    "minimum_moment_arm_m": 0.025,
+    "regeneration": false,
+    "idle_power_w": 0.0
+  },
+  "trajectory": {
+    "type": "spline",
+    "degree": 3,
+    "num_control_points": 6,
+    "duration_s": 6.0,
+    "control_points": [
+      [
+        0.25,
+        0.48,
+        -0.17
+      ],
+      [
+        0.23,
+        0.3,
+        -0.17
+      ],
+      [
+        0.13,
+        0.06,
+        -0.12
+      ],
+      [
+        -0.08,
+        0.1,
+        0.0
+      ],
+      [
+        -0.18,
+        0.52,
+        1.1
+      ],
+      [
+        -0.18,
+        0.72,
+        1.15
+      ]
+    ],
+    "perturbation_bounds": [
+      0.035,
+      0.035,
+      0.12
+    ],
+    "five_parameters": [
+      0.15,
+      -0.15,
+      0.38,
+      6.0,
+      1.15
+    ],
+    "tool_speed_limit_m_s": 0.8,
+    "tool_acceleration_limit_m_s2": 3.0,
+    "pitch_rate_limit_rad_s": 2.0,
+    "minimum_floor_clearance_m": 0.015,
+    "minimum_final_clearance_m": 0.1
+  },
+  "objective": {
+    "mass_weight": 1.0,
+    "energy_weight": 0.3,
+    "peak_force_weight": 0.0,
+    "smoothness_weight": 0.01,
+    "mass_ref_kg": 3.0,
+    "energy_ref_j": 1200.0,
+    "force_ref_n": 2000.0,
+    "force_limit_n": 5000.0,
+    "tracking_error_limit_m": 0.05,
+    "pitch_error_limit_rad": 0.15,
+    "terminal_error_limit_m": 0.03,
+    "minimum_retained_mass_kg": 0.0
+  },
+  "surrogate": {
+    "pilot_samples": 32,
+    "target_samples": 128,
+    "hidden_width": 64,
+    "hidden_layers": 3,
+    "ensemble_size": 3,
+    "optimizer_restarts": 16,
+    "optimization_steps": 150,
+    "seed": 7,
+    "constraint_margin": 0.1
+  },
+  "visualization": {
+    "viewer": "null",
+    "fps": 20,
+    "width": 960,
+    "height": 720,
+    "egl_device": 1,
+    "show_particles": true,
+    "show_reference_path": true,
+    "show_actual_path": true,
+    "show_cylinder_geometry": true,
+    "show_force_vectors": true,
+    "camera_position": [
+      1.8,
+      -2.4,
+      1.6
+    ],
+    "camera_target": [
+      -0.15,
+      0,
+      0.55
+    ],
+    "wall_opacity": 0.18
+  },
+  "optimization": {
+    "newton_search_budget": 168,
+    "batch_worlds": 32,
+    "verification_candidates": 8,
+    "seeds": [
+      3,
+      7,
+      19
+    ],
+    "cem_population": 24,
+    "cem_elite_fraction": 0.25,
+    "cem_minimum_std_unit": 0.04,
+    "fd_steps": 5,
+    "fd_epsilon_unit": 0.08,
+    "fd_line_search_steps": [
+      0,
+      0.02,
+      0.04,
+      0.08,
+      0.12,
+      0.2,
+      0.35,
+      0.5
+    ],
+    "surrogate_learning_rate": 0.025,
+    "constraint_penalty_weight": 20.0,
+    "uncertainty_weight": 0.5,
+    "interior_fraction": 0.03,
+    "fd_initial_samples": 8
+  }
+}

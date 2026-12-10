@@ -1,0 +1,4 @@
+-r requirements-earth.txt
+scipy==1.18.1
+# Bundled executable stays inside .venv; native Newton frame capture -> MP4.
+imageio-ffmpeg==0.6.0

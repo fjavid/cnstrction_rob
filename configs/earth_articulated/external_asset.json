@@ -1,0 +1,1 @@
+{"extends": "nominal.json", "excavator": {"asset": "unapproved_external", "asset_path": null, "notice": "No external asset approved/imported. See assets/ASSET_SOURCES.md. This preset intentionally rejects execution until a licensed adapter is implemented."}}

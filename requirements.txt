@@ -1,0 +1,4 @@
+# Complete tested Linux/Python 3.12 environment: simulation, tests, surrogates,
+# recording and throughput tools. Install inside .venv, then install this checkout
+# with: .venv/bin/python -m pip install --no-deps --no-build-isolation -e .
+-r requirements-lock.txt
