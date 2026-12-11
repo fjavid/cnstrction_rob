@@ -1,0 +1,19 @@
+{
+  "extends": "pilot.json",
+  "note": "Batch 5 second episode: an ellipse 0.38 m by 0.24 m, turned 0.6 rad, centred off the machine's centre line (0.158 rad to the right of it, seen from the swing axis; the first stroke the heuristic builds is at yaw -0.136). Same depth, margins, spoil zone, tolerances, heuristic and cycle budget as the round hole; required volume 0.00717 against 0.00709 m3.",
+  "target": {
+    "footprint": {
+      "shape": "ellipse",
+      "center_xy_m": [
+        0.08,
+        -0.14
+      ],
+      "rotation_rad": 0.6,
+      "size_m": [
+        0.38,
+        0.24
+      ],
+      "corner_radius_m": 0.0
+    }
+  }
+}

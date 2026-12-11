@@ -1,0 +1,8 @@
+{
+  "extends": "single_cycle.json",
+  "note": "Multi-cycle episode on the provisional round hole. The stroke heuristic chooses every cycle from the measured terrain; the cycles listed in the parent file are not used. The budget of 8 cycles is about twice the 11.8 kg the hole requires divided by the 4 kg one short stroke carried in the first episode.",
+  "episode": {
+    "maximum_cycles": 8,
+    "final_settle_s": 1.0
+  }
+}

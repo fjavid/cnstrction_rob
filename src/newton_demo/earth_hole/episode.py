@@ -1,0 +1,459 @@
+"""Persistent episode of the four-joint machine: rigid dynamics, soil, controller and logs.
+
+The state is never reset between cycles. A cycle loads one joint reference per
+world and advances it. The controller has its own clock: it samples the joints
+and holds its efforts for `control_dt_s`, whatever the rigid step is, so a
+timestep sweep does not change the controller. Efforts are PD plus gravity
+compensation, clipped by the joint limit and by the quasi-static hydraulics.
+
+With a `soil` section in the configuration the machine digs an implicit MPM bed
+through the preserved explicit partitioned coupling: MPM steps first against the
+current body poses and a contact velocity proxy, and its collider impulses act
+on the bodies as one wrench over exactly one coupling interval. The proxy has
+the previous soil reaction removed with the same effective mass and inertia the
+contact solve uses. Soil particles are never reset, deleted or moved by hand.
+"""
+
+import time
+
+import newton
+import numpy as np
+import warp as wp
+from newton.solvers import SolverMuJoCo
+
+from newton_demo.common import initialize, synchronize
+from newton_demo.earth_articulated.hydraulics import cylinder_state
+from newton_demo.earth_articulated.kernels import (cast_wrench, collect_wrench, increment, prepare_proxy_velocity,
+                                                   record_bodies, record_particles)
+from newton_demo.earth_articulated.scene import bucket_boxes
+from .actuation import motor_state
+from .machine import forward, inverse, mass_properties, world_point
+from .scene import BODIES, make_machine, make_soil, site_walls
+
+# History columns at the controller cadence. Each joint quantity has four
+# columns in the order swing, boom, stick, bucket. For the swing motor the
+# actuator columns hold: speed = joint rate, force = torque, cap = inlet
+# pressure, rod = outlet pressure, length = 0, transmission = 1.
+FIELDS = {name: 4*i for i, name in enumerate([
+    "q", "qd", "q_ref", "qd_ref", "requested_torque", "delivered_torque", "length", "actuator_speed",
+    "actuator_force", "cap_pressure", "rod_pressure", "inlet_flow", "return_flow", "transmission",
+    "hydraulic_saturation", "torque_saturation"])}
+SCALARS = {name: 4*len(FIELDS)+i for i, name in enumerate([
+    "supply_pressure", "total_flow", "hydraulic_power", "pump_power", "positive_joint_power",
+    "signed_actuator_power", "soil_positive_power", "flow_exceeded"])}
+WIDTH = 4*len(FIELDS)+len(SCALARS)
+
+
+def joint_field(history, name):
+    return history[..., FIELDS[name]:FIELDS[name]+4]
+
+
+@wp.kernel
+def control(index: wp.array[int], q: wp.array[float], qd: wp.array[float],
+    qref: wp.array3d[float], vref: wp.array3d[float], kp: wp.array[float], kd: wp.array[float],
+    torque_limit: wp.array[float], mass: wp.array[float], com: wp.array[wp.vec3], lengths: wp.vec2,
+    parent_pin: wp.array[wp.vec3], child_pin: wp.array[wp.vec3], cap: wp.array[float], ann: wp.array[float],
+    motor: wp.vec3, maximum: float, back: float, makeup: float, margin: float, efficiency: float,
+    idle_power: float, flow_limit: float, limit: int, compensate_gravity: int,
+    soil_wrench: wp.array[wp.spatial_vector], body_velocity: wp.array[wp.spatial_vector],
+    effort: wp.array[float], history: wp.array3d[float]):
+    world = wp.tid()
+    step = index[0]
+    row = wp.min(step, qref.shape[0]-1)
+    base = 4*world
+    angles = wp.vec4(q[base], q[base+1], q[base+2], q[base+3])
+    rates = wp.vec4(qd[base], qd[base+1], qd[base+2], qd[base+3])
+    angle0 = angles[1]
+    angle1 = angle0+angles[2]
+    angle2 = angle1+angles[3]
+    axis = wp.vec3(0., 1., 0.)
+    elbow_x = lengths[0]*wp.cos(angle0)
+    wrist_x = elbow_x+lengths[1]*wp.cos(angle1)
+    c0 = wp.quat_rotate(wp.quat_from_axis_angle(axis, angle0), com[1])[0]
+    c1 = elbow_x+wp.quat_rotate(wp.quat_from_axis_angle(axis, angle1), com[2])[0]
+    c2 = wrist_x+wp.quat_rotate(wp.quat_from_axis_angle(axis, angle2), com[3])[0]
+    # The swing axis is vertical, so gravity loads only the three arm joints.
+    # Gravity torque about +Y is +m*g*x in the arm plane; compensation is its negative.
+    gravity = wp.vec4(0., -9.81*(mass[1]*c0+mass[2]*c1+mass[3]*c2),
+                      -9.81*(mass[2]*(c1-elbow_x)+mass[3]*(c2-elbow_x)), -9.81*mass[3]*(c2-wrist_x))
+    supply = makeup+margin
+    total_flow = float(0.0)
+    positive_work = float(0.0)
+    signed_work = float(0.0)
+    soil_power = float(0.0)
+    for j in range(4):
+        angle = angles[j]
+        rate = rates[j]
+        requested = kp[j]*(qref[row, world, j]-angle)+kd[j]*(vref[row, world, j]-rate)
+        if compensate_gravity != 0:
+            requested += gravity[j]
+        limited = wp.clamp(requested, -torque_limit[j], torque_limit[j])
+        delivered = float(0.0)
+        length = float(0.0)
+        speed = rate
+        force = float(0.0)
+        high = float(0.0)
+        low = float(0.0)
+        inlet_flow = float(0.0)
+        return_flow = float(0.0)
+        inlet_pressure = float(0.0)
+        transmission = float(1.0)
+        if j == 0:
+            state = motor_state(limited, rate, motor[0], motor[1], motor[2], maximum, back, makeup, margin, limit)
+            delivered = state.torque
+            force = state.torque
+            high = state.inlet_pressure
+            low = state.outlet_pressure
+            inlet_flow = state.inlet_flow
+            return_flow = state.inlet_flow
+            inlet_pressure = state.inlet_pressure
+        else:
+            pin = wp.quat_rotate(wp.quat_from_axis_angle(axis, angle), child_pin[j-1])
+            delta = pin-parent_pin[j-1]
+            length = wp.length(delta)
+            transmission = wp.dot(delta, wp.cross(axis, pin))/length
+            # A near-toggle state stays finite and is reported as a failed run.
+            denominator = wp.where(wp.abs(transmission) > 1.0e-8, transmission, 1.0e-8)
+            speed = transmission*rate
+            cylinder = cylinder_state(limited/denominator, speed, cap[j-1], ann[j-1], maximum, back, makeup, margin, limit)
+            delivered = cylinder.force*transmission
+            force = cylinder.force
+            high = cylinder.cap_pressure
+            low = cylinder.rod_pressure
+            inlet_flow = cylinder.inlet_flow
+            return_flow = cylinder.return_flow
+            inlet_pressure = cylinder.inlet_pressure
+        effort[base+j] = delivered
+        history[step, world, j] = angle
+        history[step, world, 4+j] = rate
+        history[step, world, 8+j] = qref[row, world, j]
+        history[step, world, 12+j] = vref[row, world, j]
+        history[step, world, 16+j] = requested
+        history[step, world, 20+j] = delivered
+        history[step, world, 24+j] = length
+        history[step, world, 28+j] = speed
+        history[step, world, 32+j] = force
+        history[step, world, 36+j] = high
+        history[step, world, 40+j] = low
+        history[step, world, 44+j] = inlet_flow
+        history[step, world, 48+j] = return_flow
+        history[step, world, 52+j] = transmission
+        history[step, world, 56+j] = wp.where(wp.abs(delivered-limited) > .01, 1., 0.)
+        history[step, world, 60+j] = wp.where(wp.abs(requested-limited) > .01, 1., 0.)
+        if inlet_flow > 0.0:
+            supply = wp.max(supply, inlet_pressure+margin)
+        total_flow += inlet_flow
+        positive_work += wp.max(0., delivered*rate)
+        signed_work += force*speed
+        soil_power += wp.max(0., -wp.dot(soil_wrench[base+j], body_velocity[base+j]))
+    power = supply*total_flow
+    history[step, world, 64] = supply
+    history[step, world, 65] = total_flow
+    history[step, world, 66] = power
+    history[step, world, 67] = power/efficiency+idle_power
+    history[step, world, 68] = positive_work
+    history[step, world, 69] = signed_work
+    history[step, world, 70] = soil_power
+    history[step, world, 71] = wp.where(total_flow > flow_limit, 1., 0.)
+
+
+class Episode:
+    """Machine state that persists across cycles; one cycle reference per world at a time."""
+
+    def __init__(self, config, initial_pose, maximum_cycle_s, statics=()):
+        self.config = config
+        sim, arm, hyd = [config[k] for k in ["simulation", "excavator", "hydraulics"]]
+        self.device = initialize(sim["device"])
+        self.statics = [*statics, *(site_walls(config) if "soil" in config else [])]
+        statics = self.statics
+        self.worlds = sim["world_count"]
+        ratios = [sim["coupling_dt_s"]/sim["rigid_dt_s"], sim["control_dt_s"]/sim["rigid_dt_s"],
+                  sim["coupling_dt_s"]/sim["control_dt_s"]]
+        assert all(r >= 1 and np.isclose(r, round(r)) for r in ratios), "coupling, control and rigid steps must nest"
+        self.substeps, self.control_stride = round(ratios[0]), round(ratios[1])
+        assert self.substeps % 2 == 0, "An even number of rigid steps keeps the state buffers in place for the captured graph"
+        self.maximum_controls = round(maximum_cycle_s/sim["control_dt_s"])
+        self.maximum_couplings = round(maximum_cycle_s/sim["coupling_dt_s"])
+        start = time.perf_counter()
+        initial_q = inverse(initial_pose, config)[0]
+        with wp.ScopedDevice(self.device):
+            self.model = make_machine(config, initial_q, self.device, statics)
+            self.state0, self.state1 = self.model.state(), self.model.state()
+            self.control_data = self.model.control()
+            for state in [self.state0, self.state1]:
+                newton.eval_fk(self.model, self.model.joint_q, self.model.joint_qd, state)
+            self.rigid = SolverMuJoCo(self.model, separate_worlds=True, iterations=sim["rigid_iterations"],
+                ls_iterations=sim["rigid_ls_iterations"], njmax=sim["rigid_constraint_capacity"],
+                nconmax=sim["rigid_contact_capacity"], strict_capacity=True)
+            self.wrench = wp.zeros(self.model.body_count, dtype=wp.spatial_vector)
+            self.control_index = wp.zeros(1, dtype=int)
+            self.coupling_index = wp.zeros(1, dtype=int)
+            self.history = wp.zeros((self.maximum_controls, self.worlds, WIDTH), dtype=float)
+            shape = (self.maximum_couplings+1, self.model.body_count)
+            self.body_poses = wp.zeros(shape, dtype=wp.transform)
+            self.body_velocities = wp.zeros(shape, dtype=wp.spatial_vector)
+            self.body_wrenches = wp.zeros(shape, dtype=wp.spatial_vector)
+            self.qref = wp.zeros((self.maximum_controls+1, self.worlds, 4), dtype=float)
+            self.vref = wp.zeros((self.maximum_controls+1, self.worlds, 4), dtype=float)
+            self.kp, self.kd, self.torque_limit = [wp.array(arm[k], dtype=float) for k in ["kp", "kd", "torque_limits_nm"]]
+            mass, com, _ = mass_properties(config)
+            self.mass, self.com = wp.array(mass, dtype=float), wp.array(com, dtype=wp.vec3)
+            self.parent_pins = wp.array(hyd["parent_pins_m"], dtype=wp.vec3)
+            self.child_pins = wp.array(hyd["child_pins_m"], dtype=wp.vec3)
+            cap = np.pi*np.array(hyd["bore_diameter_m"])**2/4
+            self.cap = wp.array(cap, dtype=float)
+            self.ann = wp.array(cap-np.pi*np.array(hyd["rod_diameter_m"])**2/4, dtype=float)
+            reference = np.tile(initial_q, (self.maximum_controls+1, self.worlds, 1))
+            self.qref.assign(reference)
+            self.graph = self.mpm = None
+            if "soil" in config:
+                self.make_soil_buffers()
+            self.coupled_step()   # compile and allocate before any capture or timing
+            self.restore_initial(initial_q)
+            if sim["cuda_graph"] and self.device.is_cuda:
+                with wp.ScopedCapture(device=self.device) as capture:
+                    self.coupled_step()
+                self.graph = capture.graph
+                self.restore_initial(initial_q)
+        synchronize(self.device)
+        self.setup_seconds = time.perf_counter()-start
+        self.elapsed_s = 0.
+
+    def make_soil_buffers(self):
+        from .contact import SERIES
+        config, sim = self.config, self.config["simulation"]
+        assert self.device.is_cuda, "Coupled MPM uses CUDA"
+        (self.soil_model, self.mpm, self.soil_state, self.particles_per_world, self.proxy_mass,
+         self.proxy_inverse_inertia) = make_soil(config, self.model, self.rigid, self.state0, self.statics, self.device)
+        count, steps = self.soil_model.particle_count, self.maximum_couplings+1
+        self.initial_particles = wp.clone(self.soil_model.particle_q)
+        self.proxy_velocity = wp.zeros_like(self.state0.body_qd)
+        self.wrench_accumulated = wp.zeros((self.model.body_count, 6), dtype=wp.float64)
+        self.passage_last = wp.zeros(count, dtype=int)
+        self.passage_event = wp.zeros((count, 4), dtype=int)
+        self.passage_leave = wp.zeros(count, dtype=wp.vec3)
+        self.floor_event = wp.zeros(count, dtype=int)
+        self.floor_where = wp.zeros((count, 2), dtype=wp.vec3)
+        self.passage_series = wp.zeros((steps, self.worlds, len(SERIES)), dtype=float)
+        self.passage_depth = wp.zeros((steps, self.worlds), dtype=float)
+        self.soil_momentum = wp.zeros((steps, 3), dtype=wp.float64)
+        self.collider_impulse = wp.zeros((steps, 6), dtype=wp.float64)
+        length, _, height = config["excavator"]["bucket_size_m"]
+        boxes = bucket_boxes(config)
+        self.box_centers = wp.array([np.asarray(c)-[length, 0, height] for c, _ in boxes], dtype=wp.vec3)
+        self.box_halves = wp.array([h for _, h in boxes], dtype=wp.vec3)
+        self.snapshot_stride = max(1, round(1/config["visualization"]["particle_fps"]/sim["coupling_dt_s"]))
+        frames = steps//self.snapshot_stride+1 if config["visualization"]["record_particles"] else 1
+        self.snapshots = wp.zeros((frames, self.particles_per_world), dtype=wp.vec3)
+        self.cycle_logs = [self.passage_event, self.passage_leave, self.floor_event, self.floor_where,
+                           self.passage_series, self.passage_depth, self.soil_momentum, self.collider_impulse]
+
+    def restore_initial(self, initial_q):
+        """Used only while the constructor warms up and captures the step."""
+        if self.mpm is not None:
+            self.soil_state.particle_q.assign(self.initial_particles)
+            self.soil_state.particle_qd.zero_()
+            self.mpm.reset(self.soil_state)
+            for array in [self.proxy_velocity, self.passage_last, *self.cycle_logs]:
+                array.zero_()
+        q = np.tile(initial_q, self.worlds)
+        for state in [self.state0, self.state1]:
+            state.joint_q.assign(q)
+            state.joint_qd.zero_()
+            newton.eval_fk(self.model, state.joint_q, state.joint_qd, state)
+        self.control_data.joint_f.zero_()
+        self.wrench.zero_()
+        for array in [self.control_index, self.coupling_index, self.history, self.body_poses,
+                      self.body_velocities, self.body_wrenches]:
+            array.zero_()
+
+    def record(self):
+        wp.launch(record_bodies, dim=self.model.body_count, inputs=[self.coupling_index, self.state0.body_q,
+            self.state0.body_qd, self.wrench, self.body_poses, self.body_velocities, self.body_wrenches],
+            device=self.device)
+        if self.mpm is None:
+            return
+        from .contact import monitor_floor, monitor_passage, sum_momentum
+        arm, sim = self.config["excavator"], self.config["simulation"]
+        count, points = self.soil_model.particle_count, self.soil_state.particle_q
+        wp.launch(monitor_passage, dim=count, inputs=[self.coupling_index, points, self.soil_model.particle_mass,
+            self.state0.body_q, BODIES, BODIES-1, self.particles_per_world, wp.vec3(*arm["bucket_size_m"]),
+            arm["wall_thickness_m"], self.box_centers, self.box_halves, .25*arm["wall_thickness_m"],
+            self.passage_last, self.passage_event, self.passage_leave, self.passage_series, self.passage_depth],
+            device=self.device)
+        wp.launch(monitor_floor, dim=count, inputs=[self.coupling_index, points, self.state0.body_q, BODIES, BODIES-1,
+            self.particles_per_world, .5*sim["grid_spacing_m"]-self.config["site"]["floor_z_m"], self.floor_event,
+            self.floor_where], device=self.device)
+        wp.launch(sum_momentum, dim=count, inputs=[self.coupling_index, self.soil_state.particle_qd,
+            self.soil_model.particle_mass, self.soil_momentum], device=self.device)
+        if self.config["visualization"]["record_particles"]:
+            wp.launch(record_particles, dim=self.particles_per_world, inputs=[self.coupling_index,
+                self.snapshot_stride, points, self.snapshots], device=self.device)
+
+    def soil_step(self):
+        """One MPM step against the current bodies; its collider impulses become the body wrench."""
+        from .contact import sum_impulse
+        dt, count = self.config["simulation"]["coupling_dt_s"], self.model.body_count
+        self.soil_state.body_q = self.state0.body_q
+        wp.launch(prepare_proxy_velocity, dim=count, inputs=[dt, self.state0.body_q, self.state0.body_qd, self.wrench,
+            self.proxy_mass, self.proxy_inverse_inertia, self.proxy_velocity], device=self.device)
+        self.soil_state.body_qd = self.proxy_velocity
+        self.wrench_accumulated.zero_()
+        self.mpm.step(self.soil_state, self.soil_state, None, None, dt)
+        impulses, positions, ids = self.mpm.collect_collider_impulses(self.soil_state)
+        wp.launch(sum_impulse, dim=ids.shape[0], inputs=[self.coupling_index, impulses, ids,
+            self.mpm.collider_body_index, self.collider_impulse], device=self.device)
+        wp.launch(collect_wrench, dim=ids.shape[0], inputs=[dt, impulses, positions, ids, self.mpm.collider_body_index,
+            self.state0.body_q, self.model.body_com, self.wrench_accumulated], device=self.device)
+        wp.launch(cast_wrench, dim=count, inputs=[self.wrench_accumulated, self.wrench], device=self.device)
+        # The body log of this step keeps its pose and velocity and gets the wrench applied over the interval.
+        wp.launch(record_bodies, dim=count, inputs=[self.coupling_index, self.state0.body_q, self.state0.body_qd,
+            self.wrench, self.body_poses, self.body_velocities, self.body_wrenches], device=self.device)
+
+    def coupled_step(self):
+        sim, arm, hyd = [self.config[k] for k in ["simulation", "excavator", "hydraulics"]]
+        motor = hyd["swing_motor"]
+        self.record()
+        if self.mpm is not None:
+            self.soil_step()
+        for substep in range(self.substeps):
+            if substep % self.control_stride == 0:
+                wp.launch(control, dim=self.worlds, inputs=[self.control_index, self.state0.joint_q,
+                    self.state0.joint_qd, self.qref, self.vref, self.kp, self.kd, self.torque_limit, self.mass,
+                    self.com, wp.vec2(*arm["link_lengths_m"]), self.parent_pins, self.child_pins, self.cap, self.ann,
+                    wp.vec3(motor["displacement_m3_per_rad"], motor["mechanical_efficiency"], motor["volumetric_efficiency"]),
+                    hyd["pressure_limit_pa"], hyd["return_pressure_pa"], hyd["minimum_inlet_pressure_pa"],
+                    hyd["valve_margin_pa"], hyd["pump_efficiency"], hyd["idle_power_w"], hyd["total_flow_limit_m3_s"],
+                    int(hyd["mode"] == "quasistatic_limited"), int(arm["gravity_compensation"]), self.wrench,
+                    self.state0.body_qd, self.control_data.joint_f, self.history], device=self.device)
+                wp.launch(increment, dim=1, inputs=[self.control_index], device=self.device)
+            self.state0.clear_forces()
+            self.state0.body_f.assign(self.wrench)
+            self.rigid.step(self.state0, self.state1, self.control_data, None, sim["rigid_dt_s"])
+            self.state0, self.state1 = self.state1, self.state0
+        wp.launch(increment, dim=1, inputs=[self.coupling_index], device=self.device)
+
+    def advance(self):
+        if self.graph is not None:
+            wp.capture_launch(self.graph)
+        else:
+            self.coupled_step()
+
+    def clear_logs(self):
+        for array in [self.control_index, self.coupling_index, self.history, self.body_poses,
+                      self.body_velocities, self.body_wrenches, *(self.cycle_logs if self.mpm is not None else [])]:
+            array.zero_()
+
+    def settle(self, seconds):
+        """Let the bed come to rest under the parked machine. Returns the settled particles."""
+        sim = self.config["simulation"]
+        steps = round(seconds/sim["coupling_dt_s"])
+        assert steps*sim["coupling_dt_s"] <= self.maximum_controls*sim["control_dt_s"], "Settling is longer than the log"
+        self.clear_logs()
+        for _ in range(steps):
+            self.advance()
+        self.clear_logs()
+        self.passage_last.zero_()
+        synchronize(self.device)
+        self.elapsed_s += steps*sim["coupling_dt_s"]
+        return self.particles()
+
+    def particles(self):
+        """Current particle positions and velocities per world, and the particle mass."""
+        shape = (self.worlds, self.particles_per_world, 3)
+        return {"positions": self.soil_state.particle_q.numpy().reshape(shape),
+                "velocities": self.soil_state.particle_qd.numpy().reshape(shape),
+                "mass": float(self.soil_model.particle_mass.numpy()[0])}
+
+    def run_cycle(self, references):
+        """Advance one cycle. `references` holds one `motion.build` result per world, all the same length."""
+        sim = self.config["simulation"]
+        assert len(references) == self.worlds
+        controls = len(references[0]["times"])-1
+        assert all(len(ref["times"]) == controls+1 for ref in references) and controls <= self.maximum_controls
+        couplings = controls*sim["control_dt_s"]/sim["coupling_dt_s"]
+        assert np.isclose(couplings, round(couplings)), "A cycle must be a whole number of coupling steps"
+        couplings = round(couplings)
+        for array, key in [(self.qref, "q"), (self.vref, "qd")]:
+            values = np.stack([ref[key] for ref in references], axis=1)
+            tail = values[-1:] if key == "q" else np.zeros_like(values[-1:])
+            array.assign(np.concatenate([values, np.repeat(tail, self.maximum_controls-controls, axis=0)]))
+        self.clear_logs()
+        synchronize(self.device)
+        start = time.perf_counter()
+        for _ in range(couplings):
+            self.advance()
+        self.record()
+        synchronize(self.device)
+        wall = time.perf_counter()-start
+        shape = (couplings+1, self.worlds, BODIES)
+        record = {"times": references[0]["times"][:-1], "history": self.history.numpy()[:controls],
+                  "body_times": np.arange(couplings+1)*sim["coupling_dt_s"],
+                  "body_poses": self.body_poses.numpy()[:couplings+1].reshape(*shape, 7),
+                  "body_velocities": self.body_velocities.numpy()[:couplings+1].reshape(*shape, 6),
+                  "body_wrenches": self.body_wrenches.numpy()[:couplings+1].reshape(*shape, 6),
+                  "reference_pose": np.stack([ref["pose"] for ref in references], axis=1),
+                  "final_q": self.state0.joint_q.numpy().reshape(self.worlds, 4),
+                  "final_qd": self.state0.joint_qd.numpy().reshape(self.worlds, 4),
+                  "start_s": self.elapsed_s, "wall_seconds": wall}
+        if self.mpm is not None:
+            final = self.particles()
+            record.update(particles=final["positions"], particle_velocities=final["velocities"],
+                particle_mass=final["mass"], passage_series=self.passage_series.numpy()[:couplings+1],
+                passage_depth=self.passage_depth.numpy()[:couplings+1],
+                passage_event=self.passage_event.numpy().reshape(self.worlds, -1, 4),
+                passage_leave=self.passage_leave.numpy().reshape(self.worlds, -1, 3),
+                floor_event=self.floor_event.numpy().reshape(self.worlds, -1),
+                floor_where=self.floor_where.numpy().reshape(self.worlds, -1, 2, 3),
+                soil_momentum=self.soil_momentum.numpy()[:couplings+1],
+                collider_impulse=self.collider_impulse.numpy()[:couplings+1])
+            if self.config["visualization"]["record_particles"]:
+                record["particle_snapshots"] = self.snapshots.numpy()[:couplings//self.snapshot_stride+1]
+                record["particle_snapshot_times"] = np.arange(couplings//self.snapshot_stride+1)*self.snapshot_stride*sim["coupling_dt_s"]
+                record["particle_radius"] = float(self.soil_model.particle_radius.numpy()[0])
+        self.elapsed_s += controls*sim["control_dt_s"]
+        return record
+
+
+def cycle_metrics(record, reference, config, world=0):
+    """Tracking, deadline arrival, actuator limits and estimated pump input of one cycle."""
+    sim, limits, hyd = config["simulation"], config["motion"], config["hydraulics"]
+    dt = sim["control_dt_s"]
+    history = record["history"][:, world].astype(float)
+    q = np.vstack([joint_field(history, "q"), record["final_q"][world]])
+    actual = forward(q, config)
+    error = np.linalg.norm(world_point(actual, config)-world_point(reference["pose"], config), axis=1)
+    pitch = np.abs(actual[:, 2]-reference["pose"][:, 2])
+    arrival = []
+    for name, step in zip(reference["phase_names"], reference["deadline_steps"]):
+        arrival.append({"phase": name, "time_s": float(step*dt), "position_error_m": float(error[step]),
+                        "pitch_error_rad": float(pitch[step]),
+                        "arrived": bool(error[step] <= limits["arrival_tolerance_m"]
+                                        and pitch[step] <= limits["arrival_pitch_tolerance_rad"])})
+    pump, flow = history[:, SCALARS["pump_power"]], history[:, SCALARS["total_flow"]]
+    inlet = joint_field(history, "inlet_flow")
+    share = np.divide(inlet, flow[:, None], out=np.zeros_like(inlet), where=flow[:, None] > 0)
+    reasons = []
+    if not all(row["arrived"] for row in arrival):
+        reasons.append("deadline_missed")
+    if error.max() > limits["tracking_error_limit_m"]:
+        reasons.append("tracking")
+    if history[:, SCALARS["flow_exceeded"]].any():
+        reasons.append("pump_flow")
+    if not np.isfinite(history).all():
+        reasons.append("nonfinite_state")
+    return {"duration_s": float(len(history)*dt), "maximum_tracking_error_m": float(error.max()),
+            "tracking_rmse_m": float(np.sqrt(np.mean(error**2))), "maximum_pitch_error_rad": float(pitch.max()),
+            "final_position_error_m": float(error[-1]), "arrival": arrival,
+            "estimated_pump_energy_j": float(pump.sum()*dt),
+            "estimated_pump_energy_by_actuator_j": ((share*pump[:, None]).sum(axis=0)*dt).tolist(),
+            "positive_joint_work_j": (np.maximum(joint_field(history, "delivered_torque")*joint_field(history, "qd"), 0).sum(axis=0)*dt).tolist(),
+            "peak_total_flow_m3_s": float(flow.max()), "flow_limit_m3_s": hyd["total_flow_limit_m3_s"],
+            "flow_exceeded_fraction": float(history[:, SCALARS["flow_exceeded"]].mean()),
+            "peak_supply_pressure_pa": float(history[:, SCALARS["supply_pressure"]].max()),
+            "peak_joint_speed_rad_s": np.abs(joint_field(history, "qd")).max(axis=0).tolist(),
+            "peak_delivered_torque_nm": np.abs(joint_field(history, "delivered_torque")).max(axis=0).tolist(),
+            "hydraulic_saturation_fraction": (joint_field(history, "hydraulic_saturation") > 0).mean(axis=0).tolist(),
+            "torque_saturation_fraction": (joint_field(history, "torque_saturation") > 0).mean(axis=0).tolist(),
+            "energy_kind": "quasi-static estimate, not measured consumption",
+            "feasible": not reasons, "failure_reasons": reasons}

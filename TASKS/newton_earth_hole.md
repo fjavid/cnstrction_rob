@@ -1,6 +1,6 @@
 # Task: implement shape-constrained 3D NewtonEarth excavation
 
-Date: 2026-12-10. Status: planned; all implementation batches are pending.
+Date: 2026-12-10, updated 2026-12-11. Status: in progress on branch `feat/earth-hole`; see each batch.
 Style contract: MVP. No simulation code is changed by creating this task plan.
 
 ## Source spec
@@ -82,7 +82,7 @@ evidence; never rewrite historical provenance to make that check pass.
 
 ### Batch 1: measure hole geometry from known particle scenes
 
-Status: pending. Depends on: none.
+Status: implemented and reviewed 2026-12-10 (round 1, no blockers; follow-ups applied). Depends on: none.
 
 Scope: `earth_hole/target.py`, `metrics.py`, a minimal config/CLI and focused tests.
 Deliver a usable target/measurement command before introducing new robot physics.
@@ -114,7 +114,7 @@ Review focus: geometry sign/units, particle reconstruction bias, task degeneracy
 
 ### Batch 2: diagnose and qualify a conservative coupled contact case
 
-Status: pending. Depends on: target measurement.
+Status: implemented and validated 2026-12-10 (`validate --check contact` passes 8 of 8 checks); review round 1 found six blocking statements in the records, all corrected; round 2 approved with no blockers. Depends on: target measurement.
 
 Scope: small diagnostic runner using the existing corrected 3R environment;
 targeted shared fixes only if supported by evidence.
@@ -147,7 +147,7 @@ numerical changes, controller-rate confounds and unsupported convergence claims.
 
 ### Batch 3: run a four-joint excavator in air with swing energy
 
-Status: pending. Depends on: conservative contact diagnosis.
+Status: implemented and reviewed 2026-12-10 (7 tests, GPU air run, two recordings; round 1 approved, no blockers; follow-ups applied). Depends on: conservative contact diagnosis.
 
 Scope: four-joint scene/kinematics, spatial trajectory, controller and motor
 actuation; native recording of an unloaded off-axis path.
@@ -177,7 +177,11 @@ energy omitted or counted twice.
 
 ### Batch 4: one physical scoop, swing, dump and return
 
-Status: pending. Depends on: conservative contact settings and four-joint air run.
+Status: implemented and validated 2026-12-10 (eight-case pilot matrix, recording). `validate --check pilot`
+passes 6 of 7 and fails on the final surface between the two settings (16.1 mm against a 15 mm tolerance),
+which stays open for Batch 6. Review round 2 approved with no blockers.
+
+Depends on: conservative contact settings and four-joint air run.
 
 Scope: off-axis two-way MPM episode with one cycle, a reachable physical spoil
 area and continuous-phase validity monitoring.
@@ -209,7 +213,11 @@ Review focus: material destination, persistent history, load feedback during yaw
 
 ### Batch 5: complete a small hole with multiple heuristic cycles
 
-Status: pending. Depends on: valid single physical cycle.
+Status: implemented and reviewed 2026-12-10; acceptance not met. Four eight-cycle heuristic episodes
+(three level variants and one off-axis) are valid, feasible and settled, but none passes: missing
+8.8 to 15.9 % of required, over-excavation 9.0 to 23.6 %, 7.3 to 10.7 kg outside the spoil zone
+against a 1.13 kg limit. The fourth heuristic is frozen as the baseline; tolerances are unchanged.
+Review round 1 blockers (stale soils run, friction labels) addressed. Depends on: valid single physical cycle.
 
 Scope: deterministic layer/sector coverage using measured remaining target,
 cycle/episode budgets and final settled-hole metrics.
@@ -238,7 +246,12 @@ leaving the last load in the bucket; no hidden time extension.
 
 ### Batch 6: qualify soil presets and freeze numerical operating ranges
 
-Status: pending. Depends on: persistent multi-cycle baseline.
+Status: implemented and reviewed 2026-12-10; several declared targets not met. The presets order by
+friction in slump, drag and press force; press force differs by up to 39 % between settings and the
+compression check cannot resolve 2 %. The numerics sweep (seeds, grid, particles, coupling step,
+graphs) does not converge for peak stick and bucket torque, raised ground, spoil volume and the
+per-cell bottom surface; the nominal settings are frozen with those sensitivities stated, and claims
+are limited to differences larger than them. Depends on: persistent multi-cycle baseline.
 
 Scope: material microbenchmarks, core task configurations and factorized numerical
 sensitivity runner; this gates large datasets.
@@ -271,7 +284,12 @@ measurement uncertainty, and genuine soil-response differences.
 
 ### Batch 7: branch the current episode and reproduce continuation
 
-Status: pending. Depends on: persistent episodes and numerical qualification.
+Status: implemented, validated and reviewed 2026-12-10. `validate --check continuation` passes all
+seven checks: restore is bit-identical with and without CUDA graphs, world 0 is isolated and
+unchanged by a branch, a branch changes only execution state and the solver's warm starts, and
+branched worlds agree with the source within the declared targets after one cycle. Review round 1
+blocker (branch copied constants) fixed; round 2 found no remaining code blockers and two
+misstatements in the records, corrected. Depends on: persistent episodes and numerical qualification.
 
 Scope: candidate-world continuation for direct Newton planning.
 
@@ -301,7 +319,10 @@ Review focus: missing MPM history, buffer parity, execution-world mutation, cost
 
 ### Batch 8: direct CEM open-loop planning with charged budgets
 
-Status: pending. Depends on: multi-cycle metrics and candidate continuation.
+Status: implemented, validated and reviewed 2026-12-10. On two paired scenes the heuristic's two-cycle
+merit (0.990, 0.978) beats CEM with 18 Newton candidates (1.028, 1.013); execution in world 0
+reproduced the selected plans within 2.1 % of the required volume; budgets reconcile (60
+world-cycles per scene). Review rounds 1 and 2 done. Depends on: multi-cycle metrics and candidate continuation.
 
 Scope: direct Newton CEM over bounded cycle sequences and a frozen heuristic
 comparison on small qualified cases.
@@ -329,7 +350,12 @@ Review focus: plan/execute mismatch, constraint handling, best-of-seed selection
 
 ### Batch 9: collect state-conditioned transitions and train the surrogate
 
-Status: pending. Depends on: qualified soils/numerics and working candidate actions.
+Status: implemented and validated 2026-12-11; acceptance partly met. 384 transitions from three scenes
+(356 usable, all feasible), a three-member ensemble and `validate --check surrogate` (4 of 4 checks pass).
+Test map error 2.0 mm against 3.3 mm for no change; from cycle 4 on the model is level with no change.
+The remaining-volume spread is close to calibrated; the map spread is about 1.6 times too small. No shape or soil holdout was collected, and with no
+infeasible example the false-feasible rate is unmeasured. Reviewed with Batches 10 to 12.
+Depends on: qualified soils/numerics and working candidate actions.
 
 Scope: transition dataset, grouped splits and a small learned field/metric model.
 
@@ -366,7 +392,11 @@ leakage, units, feasibility errors and omitted collection/training cost.
 
 ### Batch 10: verified surrogate optimization and same-model CEM comparison
 
-Status: pending. Depends on: validated surrogate and direct CEM pilot.
+Status: implemented and piloted 2026-12-11 on scenes 42 and 1. Verified two-cycle merit: gradient 0.851
+and 0.848, model CEM 0.840 and 0.851, heuristic 0.990 and 0.978. The model plans win by digging less;
+the model's order of the shortlist does not match the verified order. Step 4 (bounded phase timing) and
+the finer-reference recheck of these open-loop selections were not done. Depends on: validated surrogate
+and direct CEM pilot.
 
 Scope: gradient-based sequence search and comparison against CEM on the same
 predictor, plus bounded-duration ablation after fixed-duration validation.
@@ -396,7 +426,11 @@ actually covered by training; dataset cost and paired comparison fairness.
 
 ### Batch 11: cycle-level CEM-MPC and surrogate MPC
 
-Status: pending. Depends on: continuation, both optimizers and qualified surrogate.
+Status: implemented and piloted 2026-12-11 on scene 42. All three episodes ran 8 feasible cycles and
+none passes; the final geometry and disposal score is 0.942 (heuristic), 0.898 (surrogate MPC) and 0.831
+(CEM-MPC). Surrogate MPC stalls at about 40 % missing. Replanning changed every comparable decision.
+Not done: the material-mismatch arm (step 4) and the matched full-remaining-horizon subset.
+Depends on: continuation, both optimizers and qualified surrogate.
 
 Scope: two-cycle receding-horizon planning with one-cycle execution, plus a small
 matched full-remaining-horizon comparison.
@@ -430,7 +464,10 @@ horizon confounds and uncharged prefix replay.
 
 ### Batch 12: freeze and run the soil/shape comparison and throughput study
 
-Status: pending. Depends on: all methods qualified on pilot cases.
+Status: in progress 2026-12-11. Throughput benchmark done; the reduced matrix (round hole, medium soil,
+nominal numerics, scenes 7 to 9, three episode methods, refined re-execution of each) frozen in
+`configs/earth_hole/study.json` and running. Holdouts, mismatch and timing ablations and the third
+setting are out of the reduced scope. Depends on: all methods qualified on pilot cases.
 
 Scope: preregistered experiment manifest, 3 soils x 3 shapes x 2 settings x 5 paired
 scene seeds per core method, plus focused holdouts/ablations/refinement.
@@ -524,6 +561,128 @@ missing reproduction inputs.
   and a fourth shape family excluded from training. Checked batch numbering,
   code fences and referenced existing paths. No independent review or physics
   validation is claimed for this documentation-only change.
+- 2026-12-10, Batch 1, round 1. Scope: `earth_hole/{config,target,metrics,synthetic,
+  validation,cli}.py`, `configs/earth_hole/target.json`, `tests/test_earth_hole_target.py`
+  and the Batch 1 claims in `PROGRESS.md`. Reviewer: fresh independent Claude
+  sub-agent, read-only. Blockers: none. Non-blocking findings and repairs: a held
+  load with no bucket mask passed above the spoil zone (repaired with an airborne
+  ledger location and limit, two new scenes); rotation sign and envelope flare were
+  untested (three tests added); four statements in `PROGRESS.md` corrected; a missing
+  preserved recording reported true (now "skipped"). Left open for Batch 4 and 5 with
+  measured numbers in `PROGRESS.md`: dead band and stack rule on disturbed soil,
+  compaction limit against uniform settlement. Evidence after repair: 6 tests pass,
+  `validate --check target` exits 0. Full text: `results/earth_hole/reviews/batch01_round1.md`.
+  The repair diff is included in the scope of the Batch 2 review.
+- 2026-12-10, Batch 2, round 1. Scope: `earth_hole/{contact,contact_report}.py`,
+  `scene.union_mesh` and `collider_model`, `tests/test_earth_hole_contact.py`, the
+  `diagnose` and `validate --check contact` paths, the Batch 2 entry in `PROGRESS.md`
+  against the saved outputs, the hole sections of `ARCHITECTURE.md` and `RUNBOOK.md`,
+  and the Batch 1 repair diff. Reviewer: fresh independent Claude sub-agent, read-only,
+  CPU only. No code bug; every table reproduced. Blockers: six statements the data or
+  code contradict (wall depth at 27 particles per cell not reported, two force ranges,
+  "slump, not floor distance", "limits set before the runs", "only adds logging").
+  Repairs: all six corrected, eight further unsupported statements corrected, the
+  check that could not fail removed (eight checks now), momentum test extended, `sweep.png`
+  retitled. Evidence after repair: 6 CPU contact tests pass, `validate --check contact`
+  exits 0 with 8 of 8. Full text: `results/earth_hole/reviews/batch02_round1.md`.
+- 2026-12-10, Batch 2, round 2. Scope: the round 1 findings, the repaired statements against
+  the saved tables, the code edits after round 1 and the hashes in `contact_validation.json`.
+  Reviewer: a second fresh independent Claude sub-agent, CPU only. Verdict: approve, no
+  blockers. It corrupted each of the eight checks' inputs on a scratch copy and each turned
+  false alone. Wording follow-ups applied (three report strings, three sentences, three
+  comments). It ran `validate_articulated_delivery.py --sources-only`, which rewrites one
+  hash file in a preserved results tree with unchanged content; recorded in `PROGRESS.md`.
+  Full text: `results/earth_hole/reviews/batch02_round2.md`.
+- 2026-12-10, Batch 3, round 1. Scope: `earth_hole/{machine,motion,actuation,recording}.py`,
+  the air path of `episode.py` and `simulate.py`, `scene.make_machine`,
+  `configs/earth_hole/air.json`, `tests/test_earth_hole_robot.py` and the Batch 3 entry
+  in `PROGRESS.md` against `results/earth_hole/air/`. Reviewer: fresh independent Claude
+  sub-agent, read-only, CPU only. Verdict: approve, no blockers. Corrections applied: the
+  upper-structure inertia was quoted about the wrong axis, "cubic" phases are cubic only
+  from four control points, `motion.build` now asserts the lip acceleration limit its
+  docstring claimed, two test tolerances tightened (inertia to 0.2 %, arm sag to 3e-4 rad),
+  swing braking draw stated. Evidence after repair: 7 tests pass. Full text:
+  `results/earth_hole/reviews/batch03_round1.md`.
+- 2026-12-10, Batch 4, round 1. Scope: the soil path of `earth_hole/{episode,simulate,recording}.py`,
+  `make_soil` and friends in `scene.py`, `pilot_report.py`, `configs/earth_hole/single_cycle.json`,
+  `tests/test_earth_hole_episode.py`, the pilot outputs and the Batch 4 claims in `PROGRESS.md`.
+  Reviewer: fresh independent Claude sub-agent, read-only, CPU only. Verdict: request changes.
+  Blockers and repairs: (1) the wall-depth paragraph paired snapshots with body poses at the wrong
+  times; rewritten from the per-step monitor (0.14 kg deeper than a quarter wall at most, not
+  0.70 kg) and runs now save `particle_snapshot_times`; (2) the surface difference between settings
+  was a signed mean; now reported as signed and absolute (16.1 mm absolute in the bottom footprint),
+  the spec target is stated as failing and `validate --check pilot` checks it; (3) four pilot logs had
+  no command; commands added, the two rejected strokes kept as `configs/earth_hole/scoop_free_pitch.json`
+  and `scoop_path_pitch.json`, and `nominal_40mm` rerun with today's code bit-identically;
+  (4) replay culling hid the ground under the carried load; `surface_shell` now splits columns at
+  vertical gaps and a CPU test covers it. Non-blocking record errors corrected. The pilot check now
+  recomputes hole metrics from saved particles with the current metric code. Full text:
+  `results/earth_hole/reviews/batch04_round1.md`.
+- 2026-12-10, Batch 4, round 2. Same scope plus the compaction and protected-ground metric definitions.
+  Reviewer: fresh independent Claude sub-agent, read-only, CPU only. Verdict: approve, no blockers; all
+  round 1 blockers verified fixed. Non-blocking repairs: soil from the required region left in the ring
+  around the hole now counts as material outside the spoil zone; missing volume is the larger of the
+  supported-surface and occupied-fraction readings; stale validation files refreshed; record details
+  corrected. Evidence: target validation 10 of 10, pilot check 6 of 7 (surface between settings open),
+  GPU soil test passed in 84 s, CPU tests of the hole study pass. Full text:
+  `results/earth_hole/reviews/batch04_round2.md`.
+- 2026-12-10, Batches 5 and 6, round 1. Scope: `heuristic.py`, the missing-volume, protected-ground
+  and ring-origin rules in `metrics.py`, `dig.py`, the stroke report in `pilot_report.py`, `soils.py`,
+  `numerics.py`, their configurations and three test files. Reviewer: fresh Claude sub-agent, read-only,
+  CPU only. Blockers: the press force sign in the first soil run (old run moved to
+  `results/earth_hole/soils_sign_error_run`, sweep rerun with +impulse/dt) and outputs that called the
+  cone slope tan(phi) (relabelled). A net loss of other ground no longer offsets soil left in the ring.
+  Full text: `results/earth_hole/reviews/batch05_06_round1.md`.
+- 2026-12-10, Batches 7 and 8, round 1. Scope: `branching.py`, `continuation.py`, the Batch 8 parts of
+  `planning.py`, `search_pilot.json` and their tests. Reviewer: fresh Claude sub-agent, read-only, CPU
+  only. Blockers: `branch` copied per-world constants and index maps (now an explicit list of execution
+  state, with `check_branch` reporting anything else that changed); one row per world instead of per plan;
+  the sign of plan against execution. All fixed before any continuation or planning run. Full text:
+  `results/earth_hole/reviews/batch07_08_round1.md`.
+- 2026-12-10, Batches 5 to 8, round 2. Scope: the round 1 fixes, the soils and continuation results,
+  the Batch 5 to 7 entries in `PROGRESS.md` and `docs/earth_hole_physics.md`. Reviewer: fresh Claude
+  sub-agent, read-only, no GPU and no pytest (a benchmark was being timed). All round 1 blockers fixed.
+  New blockers: the surface-check statement (resampling passes at 13.1 to 14.7 mm; the refined and third
+  settings fail) and an overstated "index maps are never copied". Both corrected in the records; the
+  code is unchanged because Newton rebuilds those indices every step. Full text:
+  `results/earth_hole/reviews/batch05_08_round2.md`.
+- 2026-12-10, Batches 9 to 12, round 1. Scope: `surrogate.py`, `surrogate_planning.py`, `mpc.py`,
+  `study.py`, `benchmark.py`, the recording overlays, the new CLI commands, `search_pilot.json`,
+  `mpc_pilot.json` and the surrogate and MPC tests. Reviewer: fresh Claude sub-agent, read-only, CPU
+  only. Blockers: near-zero map normalization scales, no over-excavation term in the predicted merit,
+  study cost medians over failed episodes. All fixed before any transition was collected. Full text:
+  `results/earth_hole/reviews/batch09_12_round1.md`.
+- 2026-12-11, Batches 9 to 12, round 2. Same scope plus the round 1 fixes. Reviewer: fresh Claude
+  sub-agent, read-only, CPU only, while the collection ran on the GPU. No blockers; three targeted tests
+  added from its probes. Full text: `results/earth_hole/reviews/batch09_12_round2.md`.
+- 2026-12-11, Batches 9 to 12, round 3. Scope: the surrogate checks, study progress and replanning
+  report, start-of-run source hashes and their tests, added after round 2. Reviewer: fresh Claude
+  sub-agent, read-only, CPU only, during the first study episode. Blockers: the spread-to-error ratio
+  read against the wrong reference (population standard deviation of 3 members, so a calibrated
+  ensemble reads 1.41), and the leave-one-bed-out comparison confounded with training size. Repairs:
+  scaled sample spread with a stated calibrated reference and a Monte Carlo test; a size-matched
+  control per bed; checks regenerated. Suggestions taken: field cells masked on the predicted change,
+  replanning measured against the action ranges, hashes after the model imports. Full text:
+  `results/earth_hole/reviews/batch09_12_round3.md`.
+- 2026-12-11, Batches 9 to 12, round 4. Scope: the round 3 repairs and the new provenance and
+  prediction summaries. Reviewer: fresh Claude sub-agent, read-only, CPU only. No blockers. Suggestions
+  taken: hash the learned-model module and the ensemble file, rank only shortlists with two or more
+  completed plans and report the chance count, state that the bed effect is within single-refit noise.
+  Evidence: 16 CPU tests pass; `validate --check surrogate` 4 of 4. Full text:
+  `results/earth_hole/reviews/batch09_12_round4.md`.
+- 2026-12-11, Batch 12 cluster workers, rounds 1 and 2. Scope: `study --worker` (claim files,
+  waiting refined runs, machine in the ledger and report), `scripts/narval/`, and the stub tests of
+  `reexecute` and `record_episode`. Reviewer: fresh Claude sub-agent each round, read-only, CPU only.
+  Round 1 blockers:
+  - wall times and latencies from different machines were pooled in medians, pairs and figures;
+  - the docs said to build the report with a plain `study` run, which restarts unfinished episodes.
+
+  Repairs: timings summarised and paired per machine, with machines marked in the timing panels, and
+  `--report-only` documented. Suggestions taken: input checks, a per-process wait in the node job, and
+  no `WARP_CACHE_PATH` (the code sets the cache). Round 2 blocker: the same plain-run advice remained
+  in the `--worker` help and in PROGRESS. Repaired, and the job time limit raised to 14 h. Evidence:
+  22 CPU tests pass in the affected files, and two shell workers with stand-in commands split the
+  recording tasks with none run twice.
 - Future entries must identify scope, reviewer, blockers, repair and validation
   evidence. A clean review can complete a batch; do not manufacture four rounds
   when there are no remaining blockers.

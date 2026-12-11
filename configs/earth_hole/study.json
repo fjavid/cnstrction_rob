@@ -1,0 +1,27 @@
+{
+  "name": "round_medium_v1",
+  "note": "Frozen 2026-12-11 before any study scene ran, after the Batch 8 CEM pilots and the throughput benchmark. Measured costs at 6 worlds: about 255 s per batch cycle, so a heuristic episode takes about 35 min, a surrogate MPC episode about 2 h (6 verified plans of 2 cycles plus one executed cycle per decision) and a CEM-MPC episode about 4 h (3 generations of 6 plans of 2 cycles per decision). One scene block of the three methods takes about 6.5 h of GPU time. The specification's matrix (3 soils x 3 shapes x 2 settings x 5 scenes) would take several hundred GPU hours and is reduced to one family: the round hole, the medium soil (cone slope 0.68) and the nominal numerics, on three scene seeds kept apart from the pilot (42, 1) and collection (101 to 103) seeds. The surrogate's labels are measured against the round target, so other shapes would need their own collection; other soils were not qualified for multi-cycle digging (Batch 6). Methods, budgets, tolerances and the success rule are those of configs/earth_hole/mpc_pilot.json and pilot.json, unchanged. The reference for paired differences is the heuristic. Every executed episode is re-executed open loop at the refined setting (30 mm grid, 10 mm particle spacing, 2.5 ms coupling, 0.625 ms rigid step, 100 iterations) in one world, and the outcome and ranking changes are reported.",
+  "families": [
+    {
+      "name": "round_medium",
+      "config": "configs/earth_hole/mpc_pilot.json",
+      "override": {}
+    }
+  ],
+  "scene_seeds": [7, 8, 9],
+  "methods": ["heuristic_episode", "surrogate_mpc", "cem_mpc"],
+  "optimizer_seed": 0,
+  "order_seed": 2026,
+  "refined_override": {
+    "simulation": {
+      "world_count": 1,
+      "grid_spacing_m": 0.03,
+      "particle_spacing_m": 0.01,
+      "coupling_dt_s": 0.0025,
+      "rigid_dt_s": 0.000625,
+      "mpm_iterations": 100,
+      "cells_per_world": 65536
+    }
+  },
+  "scope": "One soil (medium), one shape (round, 0.3 m across, 0.1 m deep), nominal numerics, three paired scene seeds, one optimizer seed. Paired intervals from three scenes are wide; only differences larger than the Batch 6 numerical sensitivities and the Batch 7 cross-world variability are claimed. Held-out soil and shape, the third setting and timing or mismatch ablations are not run."
+}

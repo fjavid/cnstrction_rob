@@ -1,0 +1,10 @@
+{
+  "extends": "search_pilot.json",
+  "note": "Batch 9 transition collection. 16 worlds (the benchmark's throughput is flat from 8 to 16 worlds, 0.50 and 0.49 world-seconds per wall second, so 16 halves the number of runs). Every world digs 8 cycles from the saved bed, the episode budget, so the data include every cycle index up to the budget: half the worlds follow the heuristic with its actions perturbed by 0.15 of the unit box, half take uniform random actions. One run per scene seed; scene seeds 101 to 103 are kept apart from the pilot (42, 1) and study seeds.",
+  "simulation": {
+    "world_count": 16
+  },
+  "search": {
+    "collection_cycles": 8
+  }
+}

@@ -1,0 +1,142 @@
+"""Dig strokes for the box bucket, and the cycle one stroke expands to.
+
+The bucket is a box: a flat bottom plate whose front edge is the lip, a back wall at
+the heel and two side walls. Two things went wrong with free-form lip paths in the
+soil pilots, and a stroke is built to avoid both.
+
+- A pitch that does not follow the path pushes the underside of the plate into uncut
+  soil. The arm then works against a bearing failure, not a cut. `heel_pitch` keeps
+  the heel on the track the lip has already cut, and `plate_intrusion` measures how
+  far a reference breaks that rule.
+- While the heel is still on the entry ramp the plate slopes up from the lip, and soil is
+  pushed ahead of the lip instead of sliding onto the plate. In the single-stroke pilots
+  (`results/earth_hole/pilot/strokes.json`) a level run longer than the plate (0.24 to
+  0.28 m, lip 6 cm deep) had 7.7 to 7.9 kg in the bucket against 4.9 kg for a 0.16 m run.
+  After the run the lip rises on a circle of one plate length centred behind it, which is
+  a turn about the heel once the plate is level, so it moves away from the soil in front
+  instead of into it. The bucket leaves the ground curled and curls fully on the way to the
+  carry pose. Rising toward the machine on a 40 or 55 degree exit ramp instead carried
+  8.7 to 9.2 kg but left 2.3 to 4.2 kg on ground outside the allowed area, against 0.5 kg for
+  the 0.24 m level run and 1.9 kg for the 0.28 m one.
+
+An action is four numbers in the arm plane of one swing angle: yaw, the radius where
+the level run ends, the length of the level run and the height of the lip on it.
+"""
+
+import numpy as np
+from scipy.interpolate import BSpline
+
+ACTION = ("yaw_rad", "end_radius_m", "run_m", "bottom_z_m")
+# Shape of every stroke. These are design constants of the template, not tuned per task.
+ENTRY_RAD, FILLET_M, PIVOT_RAD, CLEARANCE_RAD = np.radians(35.), .12, np.radians(50.), .04
+START_ABOVE_M, LIFT_M = .06, .12
+PLATE_INTRUSION_LIMIT_M = .005      # a planned stroke whose plate goes deeper than this below its own cut is not run
+
+
+def rotate(points, pitch):
+    """Lip-frame (x, z) points to arm-plane (r, z) offsets."""
+    c, s = np.cos(pitch), np.sin(pitch)
+    return np.stack([c*points[..., 0]+s*points[..., 1], -s*points[..., 0]+c*points[..., 1]], -1)
+
+
+def plate_intrusion(pose, config, ground, grid=.002):
+    """How far the bucket's underside and back go below the ground its leading edge has cut.
+
+    `pose` is (N, 3+) lip poses [r, z, pitch] in one arm plane, in time order. `ground` is the
+    terrain before the stroke: one height for flat ground, or an (M, 2) array of (radius,
+    height). Returns the depth per sample in metres (0 for a clean cut).
+    """
+    length, _, height = config["excavator"]["bucket_size_m"]
+    thick = config["excavator"]["wall_thickness_m"]
+    lead = np.array([-thick/2, -thick])
+    body = np.concatenate([np.stack([np.linspace(.02, length+thick, 14), np.full(14, -thick)], 1),
+                           np.stack([np.full(10, length+thick), np.linspace(-thick, height, 10)], 1)])
+    r0 = pose[:, 0].min()-.6
+    centres = r0+grid*np.arange(int((np.ptp(pose[:, 0])+1.2)/grid)+1)
+    ground = np.asarray(ground, dtype=float)
+    ground = np.full(len(centres), float(ground)) if ground.ndim == 0 else np.interp(centres, ground[:, 0], ground[:, 1])
+    depth, last = np.zeros(len(pose)), None
+    for k, (r, z, pitch) in enumerate(pose[:, :3]):
+        points = rotate(body, pitch)+[r, z]
+        depth[k] = max(0., (np.interp(points[:, 0], centres, ground)-points[:, 1]).max())
+        edge = rotate(lead, pitch)+[r, z]
+        for point in ([edge] if last is None else np.linspace(last, edge, max(2, int(abs(edge[0]-last[0])/grid)+2))):
+            index = int(round((point[0]-r0)/grid))
+            ground[index] = min(ground[index], point[1])
+        last = edge
+    return depth
+
+
+def lip_track(end_radius, run, bottom_z, top_z, reach):
+    """Dense lip track (r, z): straight entry, fillet, level run to `end_radius`, then the rising arc.
+
+    Returns the points and the index of the corner where the level run ends.
+    """
+    drop = max(top_z+START_ABOVE_M-bottom_z, .02)                   # a run above the ground behind it still starts a little higher
+    angle = min(ENTRY_RAD, np.arccos(max(-1., 1-drop/FILLET_M)))     # a shallow stroke needs less than the full entry angle
+    a = np.linspace(-angle, 0., 30)
+    fillet = np.stack([end_radius+run-FILLET_M*np.sin(a), bottom_z+FILLET_M*(1-np.cos(a))], 1)
+    rest = drop-FILLET_M*(1-np.cos(angle))
+    line = fillet[0]+np.linspace(1., 0., 40)[:-1, None]*np.array([rest/np.tan(angle), rest]) if rest > 1e-6 else np.zeros((0, 2))
+    level = np.stack([np.linspace(end_radius+run, end_radius, 40)[1:], np.full(39, bottom_z)], 1)
+    b = np.linspace(0., PIVOT_RAD, 40)[1:]
+    arc = np.stack([end_radius+reach*(1-np.cos(b)), bottom_z+reach*np.sin(b)], 1)
+    points = np.concatenate([line, fillet, level, arc])
+    return points, len(line)+len(fillet)+len(level)-1
+
+
+def heel_pitch(points, reach):
+    """Pitch that puts the heel on the lip track, `reach` behind the lip along the chord."""
+    step = points[0]-points[1]
+    back = points[0]+step/np.linalg.norm(step)*np.linspace(1.5*reach, 0, 60)[:-1, None]
+    full = np.concatenate([back, points])
+    pitch = []
+    for k in range(len(back), len(full)):
+        distance = np.linalg.norm(full[:k]-full[k], axis=1)
+        j = np.flatnonzero(distance >= reach)[-1]
+        weight = (reach-distance[j+1])/(distance[j]-distance[j+1]) if j+1 < k and distance[j] > distance[j+1] else 0.
+        heel = full[j+1]+weight*(full[j]-full[j+1]) if j+1 < k else full[j]
+        pitch.append(-np.arctan2(heel[1]-full[k, 1], heel[0]-full[k, 0]))
+    return np.array(pitch)-CLEARANCE_RAD
+
+
+def fit_points(samples, count, weights=(1., 1., .15)):
+    """Control points of one clamped cubic B-spline phase through dense (r, z, pitch) samples."""
+    length = np.r_[0, np.cumsum(np.linalg.norm(np.diff(samples*weights, axis=0), axis=1))]
+    knots = np.r_[np.zeros(4), np.linspace(0, 1, count-2)[1:-1], np.ones(4)]
+    basis = BSpline.design_matrix(length/length[-1], knots, 3).toarray()
+    inner = np.linalg.lstsq(basis[:, 1:-1], samples-basis[:, :1]*samples[:1]-basis[:, -1:]*samples[-1:], rcond=None)[0]
+    return np.concatenate([samples[:1], inner, samples[-1:]])
+
+
+def cycle(config, action, top_z, durations=(2.5, 3., 3., 3., 2.5, 3.5)):
+    """Phases of one approach, cut, curl, swing, dump and return for a dig action.
+
+    `top_z` is the highest ground along the stroke; the lip starts `START_ABOVE_M` above it.
+    The cycle starts and ends at the park pose. The dump is a bucket rotation about a wrist
+    held over the centre of the spoil zone.
+    """
+    yaw, end_radius, run, bottom_z = [float(action[key]) for key in ACTION]
+    arm, site = config["excavator"], config["site"]
+    length, _, height = arm["bucket_size_m"]
+    reach = length+arm["wall_thickness_m"]
+    park = np.array(config["motion"]["park_pose"], dtype=float)
+    points, corner = lip_track(end_radius, run, bottom_z, top_z, reach)
+    dense = np.column_stack([points, heel_pitch(points, reach)])
+    up = dense[-1]+np.linspace(0, 1, 15)[1:, None]*[0., LIFT_M, 0.]
+    blend = np.linspace(0, 1, 30)[1:, None]
+    out = up[-1]+(3*blend**2-2*blend**3)*(park[:3]-up[-1])
+    cut = fit_points(dense[:corner+1], 7)
+    curl = fit_points(np.concatenate([dense[corner:], up, out]), 7)
+    spoil = np.asarray(config["target"]["spoil"]["center_xy_m"])-arm["swing_axis_xy_m"]
+    dump_yaw, wrist = float(np.arctan2(spoil[1], spoil[0])), np.array([np.hypot(*spoil)-.02, site["floor_z_m"]+site["bed_height_m"]+.4])
+    dump = [[*map(float, wrist-rotate(np.array([length, height]), pitch)), float(pitch), dump_yaw] for pitch in (park[2], .4, -.4, -1.2)]
+    carry = [*park[:3].tolist(), yaw]
+    rows = lambda samples, angle: [[*map(float, row), float(angle)] for row in samples]
+    approach, cut_time, curl_time, swing, dump_time, back = durations
+    return [{"name": "approach", "duration_s": approach, "points": [park.tolist(), [.9, .62, float(.5*cut[0, 2]), .5*yaw], [*map(float, cut[0]), yaw]]},
+            {"name": "cut", "duration_s": cut_time, "points": rows(cut, yaw)},
+            {"name": "curl", "duration_s": curl_time, "points": rows(curl, yaw)},
+            {"name": "swing", "duration_s": swing, "points": [carry, [.75, .8, float(park[2]), yaw+.4*(dump_yaw-yaw)], dump[0]]},
+            {"name": "dump", "duration_s": dump_time, "dwell_s": 1., "points": dump},
+            {"name": "return", "duration_s": back, "dwell_s": .5, "points": [dump[-1], [.9, .7, 0., .5*dump_yaw], park.tolist()]}]

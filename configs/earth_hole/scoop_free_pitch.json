@@ -1,0 +1,707 @@
+{
+ "site": {
+  "note": "Provisional prototype-scale site for metric validation; the physics pilot fixes the final layout.",
+  "bounds_xy_m": [
+   [
+    -0.5,
+    0.7
+   ],
+   [
+    -0.5,
+    1.3
+   ]
+  ],
+  "floor_z_m": 0.0,
+  "bed_height_m": 0.26,
+  "bulk_density_kg_m3": 1600.0,
+  "floor_clearance_m": 0.05,
+  "wall_thickness_m": 0.1,
+  "wall_height_m": 0.26
+ },
+ "metric": {
+  "grid_spacing_m": 0.02,
+  "height_m": 0.8,
+  "occupancy_threshold": 0.5,
+  "surface_change_dead_band_m": 0.01
+ },
+ "target": {
+  "footprint": {
+   "shape": "round",
+   "center_xy_m": [
+    0.1,
+    0.0
+   ],
+   "rotation_rad": 0.0,
+   "size_m": [
+    0.3,
+    0.3
+   ],
+   "corner_radius_m": 0.0
+  },
+  "depth_m": 0.1,
+  "overdepth_m": 0.02,
+  "bottom_margin_m": 0.03,
+  "top_margin_m": 0.2,
+  "spoil": {
+   "shape": "round",
+   "center_xy_m": [
+    0.1,
+    0.85
+   ],
+   "rotation_rad": 0.0,
+   "size_m": [
+    0.7,
+    0.7
+   ],
+   "corner_radius_m": 0.0
+  }
+ },
+ "tolerances": {
+  "note": "Provisional physical tolerances; frozen after the numerical pilot, before any optimization.",
+  "missing_volume_fraction": 0.1,
+  "over_volume_fraction": 0.1,
+  "bottom_height_m": 0.015,
+  "minimum_bottom_coverage": 0.9,
+  "misplaced_mass_fraction": 0.1,
+  "compaction_volume_fraction": 0.05,
+  "settled_p99_speed_m_s": 0.02
+ },
+ "note": "Rejected stroke kept for reproduction of the Batch 4 table 'Finding the scoop' (results/earth_hole/pilot/nominal). Copied from that run's scoop/config.json. One scoop, swing, dump and return in soil. Site layout and numerics are pilot values until the numerical freeze.",
+ "simulation": {
+  "device": "cuda:0",
+  "world_count": 1,
+  "rigid_dt_s": 0.00125,
+  "control_dt_s": 0.00125,
+  "coupling_dt_s": 0.005,
+  "rigid_iterations": 20,
+  "rigid_ls_iterations": 5,
+  "rigid_constraint_capacity": 64,
+  "rigid_contact_capacity": 64,
+  "cuda_graph": true,
+  "grid_spacing_m": 0.04,
+  "particle_spacing_m": 0.0133333,
+  "mpm_iterations": 50,
+  "cells_per_world": 32768,
+  "seed": 42,
+  "settle_s": 0.6
+ },
+ "excavator": {
+  "asset": "procedural",
+  "swing_axis_xy_m": [
+   -0.8,
+   0.0
+  ],
+  "boom_pivot_m": [
+   0.1,
+   0.48
+  ],
+  "minimum_radius_m": 0.45,
+  "upper_structure": {
+   "mass_kg": 150.0,
+   "size_m": [
+    0.44,
+    0.46,
+    0.3
+   ],
+   "center_m": [
+    -0.2,
+    0.0,
+    0.42
+   ]
+  },
+  "chassis_size_m": [
+   0.6,
+   0.52,
+   0.24
+  ],
+  "link_lengths_m": [
+   0.75,
+   0.55
+  ],
+  "link_cross_sections_m": [
+   [
+    0.12,
+    0.12
+   ],
+   [
+    0.1,
+    0.1
+   ]
+  ],
+  "link_masses_kg": [
+   35.0,
+   18.0,
+   8.0
+  ],
+  "bucket_size_m": [
+   0.24,
+   0.25,
+   0.22
+  ],
+  "wall_thickness_m": 0.025,
+  "joint_limits_deg": [
+   [
+    -170,
+    170
+   ],
+   [
+    -85,
+    30
+   ],
+   [
+    8,
+    145
+   ],
+   [
+    -110,
+    100
+   ]
+  ],
+  "joint_velocity_limits_rad_s": [
+   1.5,
+   2.0,
+   2.5,
+   3.0
+  ],
+  "joint_acceleration_limits_rad_s2": [
+   6,
+   8,
+   10,
+   15
+  ],
+  "torque_limits_nm": [
+   1500,
+   2400,
+   1500,
+   600
+  ],
+  "kp": [
+   60000,
+   60000,
+   36000,
+   7500
+  ],
+  "kd": [
+   2400,
+   1905.255888325765,
+   779.4228634059947,
+   103.92304845413263
+  ],
+  "gravity_compensation": true,
+  "ik_seed_rad": [
+   0.0,
+   -0.6,
+   1.0,
+   0.0
+  ]
+ },
+ "hydraulics": {
+  "mode": "quasistatic_limited",
+  "pump_architecture": "shared_load_sensing_approx",
+  "regeneration": false,
+  "bore_diameter_m": [
+   0.05,
+   0.045,
+   0.04
+  ],
+  "rod_diameter_m": [
+   0.028,
+   0.025,
+   0.022
+  ],
+  "pressure_limit_pa": 18000000,
+  "return_pressure_pa": 200000,
+  "minimum_inlet_pressure_pa": 300000,
+  "valve_margin_pa": 500000,
+  "pump_efficiency": 0.85,
+  "idle_power_w": 0.0,
+  "total_flow_limit_m3_s": 0.0008,
+  "cylinder_speed_limits_m_s": [
+   0.3,
+   0.3,
+   0.3
+  ],
+  "stroke_bounds_m": [
+   [
+    0.25,
+    0.6
+   ],
+   [
+    0.15,
+    0.62
+   ],
+   [
+    0.07,
+    0.4
+   ]
+  ],
+  "parent_pins_m": [
+   [
+    0,
+    0,
+    -0.22
+   ],
+   [
+    -0.3,
+    0,
+    0
+   ],
+   [
+    -0.08,
+    0,
+    0.18
+   ]
+  ],
+  "child_pins_m": [
+   [
+    0.35,
+    0,
+    0
+   ],
+   [
+    0.3,
+    0,
+    0
+   ],
+   [
+    -0.18,
+    0,
+    0
+   ]
+  ],
+  "minimum_moment_arm_m": 0.025,
+  "swing_motor": {
+   "displacement_m3_per_rad": 8e-05,
+   "mechanical_efficiency": 0.9,
+   "volumetric_efficiency": 0.95
+  }
+ },
+ "motion": {
+  "tool_speed_limit_m_s": 1.2,
+  "tool_acceleration_limit_m_s2": 3.0,
+  "pitch_rate_limit_rad_s": 2.0,
+  "minimum_floor_clearance_m": 0.015,
+  "arrival_tolerance_m": 0.03,
+  "arrival_pitch_tolerance_rad": 0.1,
+  "tracking_error_limit_m": 0.05,
+  "park_pose": [
+   0.62,
+   0.72,
+   1.15,
+   0.0
+  ],
+  "maximum_cycle_s": 24.0
+ },
+ "visualization": {
+  "fps": 30,
+  "width": 1280,
+  "height": 720,
+  "egl_device": 1,
+  "camera_position": [
+   1.45,
+   -1.85,
+   1.4
+  ],
+  "camera_target": [
+   -0.15,
+   0.25,
+   0.45
+  ],
+  "record_particles": true,
+  "particle_fps": 15
+ },
+ "cycles": {
+  "reference": [
+   {
+    "name": "approach",
+    "duration_s": 2.0,
+    "points": [
+     [
+      0.62,
+      0.72,
+      1.15,
+      0.0
+     ],
+     [
+      1.05,
+      0.48,
+      -0.17,
+      0.0
+     ]
+    ]
+   },
+   {
+    "name": "dig",
+    "duration_s": 6.0,
+    "points": [
+     [
+      1.05,
+      0.48,
+      -0.17,
+      0.0
+     ],
+     [
+      1.03,
+      0.3,
+      -0.17,
+      0.0
+     ],
+     [
+      0.93,
+      0.06,
+      -0.12,
+      0.0
+     ],
+     [
+      0.72,
+      0.1,
+      0.0,
+      0.0
+     ],
+     [
+      0.62,
+      0.52,
+      1.1,
+      0.0
+     ],
+     [
+      0.62,
+      0.72,
+      1.15,
+      0.0
+     ]
+    ]
+   },
+   {
+    "name": "swing",
+    "duration_s": 2.5,
+    "points": [
+     [
+      0.62,
+      0.72,
+      1.15,
+      0.0
+     ],
+     [
+      0.66,
+      0.9,
+      1.15,
+      0.35
+     ],
+     [
+      0.7,
+      1.03,
+      1.15,
+      0.757
+     ]
+    ]
+   },
+   {
+    "name": "dump",
+    "duration_s": 2.5,
+    "dwell_s": 1.0,
+    "points": [
+     [
+      0.7,
+      1.03,
+      1.15,
+      0.757
+     ],
+     [
+      1.12,
+      0.6,
+      -1.2,
+      0.757
+     ]
+    ]
+   },
+   {
+    "name": "return",
+    "duration_s": 3.0,
+    "dwell_s": 0.5,
+    "points": [
+     [
+      1.12,
+      0.6,
+      -1.2,
+      0.757
+     ],
+     [
+      0.62,
+      0.72,
+      1.15,
+      0.0
+     ]
+    ]
+   }
+  ],
+  "wide": [
+   {
+    "name": "approach",
+    "duration_s": 2.5,
+    "points": [
+     [
+      0.62,
+      0.72,
+      1.15,
+      0.0
+     ],
+     [
+      0.8,
+      0.6,
+      0.5,
+      -0.2
+     ],
+     [
+      1.0,
+      0.45,
+      -0.3,
+      -0.35
+     ]
+    ]
+   },
+   {
+    "name": "dig",
+    "duration_s": 6.0,
+    "points": [
+     [
+      1.0,
+      0.45,
+      -0.3,
+      -0.35
+     ],
+     [
+      1.0,
+      0.25,
+      -0.3,
+      -0.35
+     ],
+     [
+      0.9,
+      0.08,
+      -0.2,
+      -0.35
+     ],
+     [
+      0.7,
+      0.12,
+      0.2,
+      -0.35
+     ],
+     [
+      0.62,
+      0.5,
+      1.0,
+      -0.35
+     ],
+     [
+      0.62,
+      0.72,
+      1.15,
+      -0.35
+     ]
+    ]
+   },
+   {
+    "name": "swing",
+    "duration_s": 3.5,
+    "points": [
+     [
+      0.62,
+      0.72,
+      1.15,
+      -0.35
+     ],
+     [
+      0.66,
+      0.9,
+      1.15,
+      0.3
+     ],
+     [
+      0.7,
+      1.0,
+      1.0,
+      1.1
+     ]
+    ]
+   },
+   {
+    "name": "dump",
+    "duration_s": 2.5,
+    "dwell_s": 1.0,
+    "points": [
+     [
+      0.7,
+      1.0,
+      1.0,
+      1.1
+     ],
+     [
+      1.1,
+      0.6,
+      -1.0,
+      1.1
+     ]
+    ]
+   },
+   {
+    "name": "return",
+    "duration_s": 3.5,
+    "dwell_s": 0.5,
+    "points": [
+     [
+      1.1,
+      0.6,
+      -1.0,
+      1.1
+     ],
+     [
+      0.62,
+      0.72,
+      1.15,
+      0.0
+     ]
+    ]
+   }
+  ],
+  "scoop": [
+   {
+    "name": "approach",
+    "duration_s": 2.0,
+    "points": [
+     [
+      0.62,
+      0.72,
+      1.15,
+      0.0
+     ],
+     [
+      1.05,
+      0.5,
+      -0.17,
+      0.0
+     ]
+    ]
+   },
+   {
+    "name": "dig",
+    "duration_s": 6.0,
+    "points": [
+     [
+      1.05,
+      0.5,
+      -0.17,
+      0.0
+     ],
+     [
+      1.03,
+      0.34,
+      -0.17,
+      0.0
+     ],
+     [
+      0.95,
+      0.17,
+      -0.12,
+      0.0
+     ],
+     [
+      0.78,
+      0.2,
+      0.0,
+      0.0
+     ],
+     [
+      0.66,
+      0.54,
+      1.1,
+      0.0
+     ],
+     [
+      0.62,
+      0.72,
+      1.15,
+      0.0
+     ]
+    ]
+   },
+   {
+    "name": "swing",
+    "duration_s": 2.5,
+    "points": [
+     [
+      0.62,
+      0.72,
+      1.15,
+      0.0
+     ],
+     [
+      0.66,
+      0.9,
+      1.15,
+      0.35
+     ],
+     [
+      0.7,
+      1.03,
+      1.15,
+      0.757
+     ]
+    ]
+   },
+   {
+    "name": "dump",
+    "duration_s": 2.5,
+    "dwell_s": 1.0,
+    "points": [
+     [
+      0.7,
+      1.03,
+      1.15,
+      0.757
+     ],
+     [
+      1.12,
+      0.6,
+      -1.2,
+      0.757
+     ]
+    ]
+   },
+   {
+    "name": "return",
+    "duration_s": 3.0,
+    "dwell_s": 0.5,
+    "points": [
+     [
+      1.12,
+      0.6,
+      -1.2,
+      0.757
+     ],
+     [
+      0.62,
+      0.72,
+      1.15,
+      0.0
+     ]
+    ]
+   }
+  ]
+ },
+ "run_cycles": [
+  "scoop"
+ ],
+ "soil": {
+  "young_modulus": 1000000000000000.0,
+  "poisson_ratio": 0.3,
+  "friction": 0.68,
+  "yield_pressure": 1000000000000.0,
+  "yield_stress": 0.0,
+  "tensile_yield_ratio": 0.0,
+  "hardening": 0.0,
+  "dilatancy": 0.0,
+  "collider_friction": 0.4
+ }
+}

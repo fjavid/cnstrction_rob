@@ -222,6 +222,154 @@ without concurrent GPU experiments or rendering. It writes
 physical validation or establish numerical convergence.
 
 
+## Hole excavation study
+
+Spec `SPECS/newton_earth_hole_plan.md`, batches `TASKS/newton_earth_hole.md`,
+measurements `PROGRESS.md`. Outputs go under `results/earth_hole/`. Run one GPU
+job at a time.
+
+```bash
+# Hole metrics against synthetic scenes (CPU, about 25 seconds)
+.venv/bin/python -m newton_demo.earth_hole.cli validate --check target --output results/earth_hole/target_validation
+
+# Contact diagnostics on the preserved 3R machine (GPU). Stages reuse finished cases found on disk,
+# except `reproduce`, which always reruns its 8 runs (about 11 minutes).
+for stage in reproduce variability repair sweep leak geometry scenes depth qualify watertight; do
+  .venv/bin/python -m newton_demo.earth_hole.cli diagnose --stage $stage --output results/earth_hole/numerics/contact
+done
+.venv/bin/python -m newton_demo.earth_hole.cli validate --check contact --output results/earth_hole/numerics/contact
+
+# Four-joint machine in air, then a native recording of the saved states
+.venv/bin/python -m newton_demo.earth_hole.cli simulate --config configs/earth_hole/air.json --output results/earth_hole/air
+.venv/bin/python -m newton_demo.earth_hole.cli replay --run results/earth_hole/air/reference --viewer gl --record
+
+# One scoop, swing, dump and return in soil (GPU, about 2 minutes), then its recording (CPU)
+.venv/bin/python -m newton_demo.earth_hole.cli simulate --config configs/earth_hole/single_cycle.json --output results/earth_hole/pilot/nominal_40mm
+.venv/bin/python -m newton_demo.earth_hole.cli replay --run results/earth_hole/pilot/nominal_40mm/scoop --viewer gl --record
+# A pilot variant: any part of the configuration can be overridden with a JSON object
+.venv/bin/python -m newton_demo.earth_hole.cli simulate --config configs/earth_hole/single_cycle.json \
+  --override '{"simulation": {"grid_spacing_m": 0.03, "particle_spacing_m": 0.01, "coupling_dt_s": 0.0025, "rigid_dt_s": 0.000625, "mpm_iterations": 100, "cells_per_world": 65536}}' \
+  --output results/earth_hole/pilot/refined_30mm
+# Check of the single-cycle pilots (CPU, reads `<case>/summary.json` of the eight cases named in `pilot_report.CASES`)
+.venv/bin/python -m newton_demo.earth_hole.cli validate --check pilot --output results/earth_hole/pilot
+
+# Table and figure of the single-stroke pilots `stroke_*` (CPU, about 3 minutes; each run's command is in its log)
+.venv/bin/python -m newton_demo.earth_hole.cli validate --check strokes --output results/earth_hole/pilot
+
+# Several cycles chosen by the stroke heuristic from the measured terrain, no soil reset (GPU, about 2 minutes per cycle)
+.venv/bin/python -m newton_demo.earth_hole.cli simulate --method heuristic --config configs/earth_hole/pilot.json --output results/earth_hole/pilot/heuristic_fourth
+# The same heuristic on an off-axis ellipse
+.venv/bin/python -m newton_demo.earth_hole.cli simulate --method heuristic --config configs/earth_hole/pilot_offaxis.json --output results/earth_hole/pilot/heuristic_offaxis
+# Every saved episode's cycles and final state measured again with the current metric code (CPU, a few minutes)
+.venv/bin/python -m newton_demo.earth_hole.cli validate --check episodes --output results/earth_hole/pilot
+
+# Soil presets: slump, plate drag and plate press for three friction values at two settings (GPU), then the check (CPU)
+.venv/bin/python -m newton_demo.earth_hole.cli sweep --check soils --config configs/earth_hole/single_cycle.json --output results/earth_hole/soils
+.venv/bin/python -m newton_demo.earth_hole.cli validate --check soils --output results/earth_hole/soils
+# Numerics: the frozen stroke of `configs/earth_hole/numerics.json` with one factor changed per case, each case in its
+# own process (GPU; skips cases already on disk), then the comparison with the nominal case (CPU)
+.venv/bin/python -m newton_demo.earth_hole.cli sweep --check numerics --output results/earth_hole/numerics
+.venv/bin/python -m newton_demo.earth_hole.cli validate --check numerics --output results/earth_hole/numerics
+
+# Continuation: save/restore and branching of a running episode at 2 and 4 worlds, graphs on and off (GPU, one
+# process per case), then the checks (CPU)
+.venv/bin/python -m newton_demo.earth_hole.cli sweep --check continuation --output results/earth_hole/continuation
+.venv/bin/python -m newton_demo.earth_hole.cli validate --check continuation --output results/earth_hole/continuation
+
+# Throughput: approach and cut of the frozen stroke at 1, 4, 8, 16 and 32 worlds, three fresh processes each (GPU)
+.venv/bin/python -m newton_demo.earth_hole.cli benchmark --worlds 1,4,8,16,32 --repeats 3 --output results/earth_hole/benchmark
+
+# Batch 8: two-cycle open-loop plans, heuristic against direct Newton CEM from one saved bed (GPU). Pair scene seeds
+# across methods with --override; --seed is the optimizer seed.
+.venv/bin/python -m newton_demo.earth_hole.cli compare --methods heuristic,cem_open --config configs/earth_hole/search_pilot.json \
+  --seed 0 --override '{"simulation": {"seed": 1}}' --output results/earth_hole/search/seed_1
+
+# Batch 9: transitions from branched worlds (half perturbed heuristic, half random, 8 cycles each, 16 worlds), one run per
+# scene seed kept apart from the pilot and study scenes, then the ensemble on all three files (CPU)
+for scene in 101 102 103; do
+  .venv/bin/python -m newton_demo.earth_hole.cli collect --config configs/earth_hole/dataset_pilot.json --runs 1 --seed $scene \
+    --override "{\"simulation\": {\"seed\": $scene}}" --output results/earth_hole/dataset/scene_$scene
+done
+.venv/bin/python -m newton_demo.earth_hole.cli train --seed 7 --output results/earth_hole/surrogate/pilot \
+  --dataset results/earth_hole/dataset/scene_101/transitions.npz --dataset results/earth_hole/dataset/scene_102/transitions.npz \
+  --dataset results/earth_hole/dataset/scene_103/transitions.npz
+# Its checks: spread against error, error by cycle index, learning curve and leave one bed out, each refit on the
+# CPU, with a size-matched control per bed; writes checks.json and surrogate_checks.png into the training folder (about 10 minutes)
+.venv/bin/python -m newton_demo.earth_hole.cli validate --check surrogate --output results/earth_hole/surrogate/pilot
+
+# Batch 10: surrogate search verified in Newton (open loop), paired with the heuristic on the same bed
+.venv/bin/python -m newton_demo.earth_hole.cli compare --methods heuristic,surrogate_open --config configs/earth_hole/mpc_pilot.json \
+  --seed 0 --override '{"simulation": {"seed": 42}}' --output results/earth_hole/search/surrogate_seed_42
+
+# Batch 11: whole episodes under the same rules, one process per method; `reexecute` runs an episode's executed
+# actions again with particle snapshots for recording
+for method in heuristic_episode surrogate_mpc cem_mpc; do
+  .venv/bin/python -m newton_demo.earth_hole.cli compare --methods $method --config configs/earth_hole/mpc_pilot.json --seed 0 \
+    --override '{"simulation": {"seed": 42}}' --output results/earth_hole/mpc/pilot_42
+done
+.venv/bin/python -m newton_demo.earth_hole.cli reexecute --run results/earth_hole/mpc/pilot_42/cem_mpc --output results/earth_hole/mpc/pilot_42/cem_mpc_recorded
+# One video of the whole re-executed episode, every saved cycle in order
+.venv/bin/python -m newton_demo.earth_hole.cli replay --run results/earth_hole/mpc/pilot_42/cem_mpc_recorded \
+  --output results/earth_hole/mpc/pilot_42/cem_mpc_recorded/video --record
+
+# Batch 12: the frozen study (one process per episode, resumable), every episode re-executed open loop at the refined
+# setting (one process each), and the tables and figures (study.png, study_progress.png, study_prediction.png) from what has finished
+.venv/bin/python -m newton_demo.earth_hole.cli study --config configs/earth_hole/study.json --output results/earth_hole/study
+.venv/bin/python -m newton_demo.earth_hole.cli study --refined --output results/earth_hole/study
+.venv/bin/python -m newton_demo.earth_hole.cli study --report-only --output results/earth_hole/study
+
+# Tests: CPU only, then the GPU checks (two contact runs, one soil cycle, two heuristic cycles, continuation, planner)
+.venv/bin/python -m pytest -q tests/test_earth_hole_target.py tests/test_earth_hole_robot.py tests/test_earth_hole_contact.py tests/test_earth_hole_episode.py tests/test_earth_hole_dig.py tests/test_earth_hole_numerics.py tests/test_earth_hole_planning.py tests/test_earth_hole_surrogate.py tests/test_earth_hole_mpc.py -k "not gpu"
+.venv/bin/python -m pytest -q tests/test_earth_hole_contact.py tests/test_earth_hole_episode.py tests/test_earth_hole_dig.py tests/test_earth_hole_continuation.py tests/test_earth_hole_planning.py -k gpu
+```
+
+The `reproduce` stage needs the preserved runs under
+`results/earth_articulated_corrected/`. The full `sweep` stage takes about 80
+minutes on the A100 because its three fixed-cloud grid cases use a 1.25 ms
+coupling step with 200 MPM iterations. Replay renders on the CPU through
+software EGL device 1 and does not touch the GPU. For soil runs it draws only
+the particles that can be seen (those with fewer than ten particles above them
+in their own or a neighbouring column two spacings wide), and the saved
+particle snapshots are rounded to 0.1 mm. Metrics never use the
+snapshots. Every pilot writes the exact command it ran to
+`results/earth_hole/pilot/<case>.log`.
+
+### The study on a cluster (Narval, Alliance)
+
+Several workers, one per GPU, share `results/earth_hole/study`. A worker takes
+a task by creating its claim file (`<method>.claim`, `<method>_refined.claim`,
+`<source>_recorded.claim/`), which only one process can create. Each worker
+runs study episodes until none is left, then the recording re-executions, then
+the refined re-executions. In the refined step it waits for episodes that
+other workers are still running. Every ledger entry records the host, Slurm
+job and GPU index of its episode. The report keeps timings from different
+machines apart, because the same GPU model on another machine has a different
+CPU and file system.
+
+Narval compute nodes have no internet, so the environment is built on a login
+node. Copy the repository without `.venv` and `results`, plus three inputs:
+`results/earth_hole/study` (manifest, ledger and finished episodes),
+`results/earth_hole/mpc/pilot_42` (recording sources) and
+`results/earth_hole/surrogate/pilot/ensemble.pt` (the learned model).
+
+```bash
+bash scripts/narval/setup_env.sh                                          # login node, once (.venv in the repository)
+sbatch --account=<allocation> --array=1-4 scripts/narval/worker.sbatch    # four single-GPU workers
+sbatch --account=<allocation> scripts/narval/node.sbatch                  # or: one job, one node, four GPUs
+# After every worker has finished: the report (reads results only; a plain `study` run would restart unfinished episodes)
+python -m newton_demo.earth_hole.cli study --report-only --output results/earth_hole/study
+```
+
+A job that ends before its task finishes leaves the claim behind. Delete that
+claim before resubmitting (`rmdir` for the recording claim folders), and
+cancel workers that are waiting on it. Warp's kernel cache is
+`.venv/cache/warp`, shared by all jobs. Copy the workstation's
+`.venv/cache/warp` there before the first job, so the first timed episode does
+not include kernel compilation. Wall times and latencies are summarised and
+paired only within one machine (`CC_CLUSTER`, else the host name). Replay
+reads `EARTH_HOLE_EGL_DEVICE` to choose the EGL device on another machine.
+`scripts/narval/requirements.txt` pins the workstation's exact package versions.
+
 ## Articulated GPU throughput study
 
 See `earth_throughput_report.md` for the complete protocol, timing scope and

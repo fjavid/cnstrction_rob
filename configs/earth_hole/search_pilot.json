@@ -1,0 +1,25 @@
+{
+  "extends": "pilot.json",
+  "note": "Batch 8 pilot: direct Newton CEM over open-loop plans of two dig cycles against the frozen heuristic, from one saved bed per scene seed. Six worlds evaluate six plans at a time; three generations. The hole needs more than two cycles, so both methods are compared on what two cycles leave, not on task success.",
+  "simulation": {
+    "world_count": 6
+  },
+  "visualization": {
+    "record_particles": false
+  },
+  "search": {
+    "horizon_cycles": 2,
+    "generations": 3,
+    "elite_count": 2,
+    "minimum_std_unit": 0.05,
+    "yaw_span_rad": 0.2,
+    "lip_above_bottom_m": [
+      0.02,
+      0.09
+    ],
+    "energy_weight": 0.05,
+    "energy_ref_j_per_cycle": 5000.0,
+    "collection_cycles": 4,
+    "collection_spread_unit": 0.15
+  }
+}

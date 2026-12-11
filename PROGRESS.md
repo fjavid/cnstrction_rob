@@ -689,3 +689,1845 @@ parameter expansion, varying-soil robustness and MPC remain optional extensions.
 - No simulation implementation or historical results were changed. Validation
   logs remain local in `.venv/cache/github_prep/`; Git tracks the reproducible code
   and written study reports, not datasets, measurements, checkpoints or recordings.
+
+
+## Hole excavation study, branch `feat/earth-hole` (started 2026-12-10)
+
+Primary spec `SPECS/newton_earth_hole_plan.md`, batches in `TASKS/newton_earth_hole.md`.
+Nothing is staged or committed. Earlier studies and `results/` trees are untouched.
+
+### Starting evidence
+
+- Installed versions: Newton 1.8.0, Warp 1.20.0, MuJoCo and MuJoCo-Warp 3.17.0,
+  NumPy 2.5.5, SciPy 1.18.1, PyTorch 2.9.1+cpu; A100-SXM4-40GB idle at start.
+- Baseline before any edit: `scripts/validate_articulated_delivery.py --sources-only`
+  passed; 13 CPU articulated tests passed (1 GPU test deselected).
+- Preserved finer-reference failures, read from
+  `results/earth_articulated_corrected/refined_optimization/comparison.csv`:
+  K6 CEM fails tracking; K6 finite difference fails bucket wall penetration and
+  tracking; K6 surrogate fails bucket wall penetration; K8 surrogate fails
+  tracking. Batch 2 reproduces these before interpreting them.
+
+### Batch 1: target regions and hole metrics from particles (implemented; reviewed, no blockers)
+
+New files: `src/newton_demo/earth_hole/{config,target,metrics,synthetic,validation,cli}.py`,
+`configs/earth_hole/target.json`, `tests/test_earth_hole_target.py`. No shared
+file changed. No Newton physics is run by this batch.
+
+- `target.py` defines the required region C (column over the bottom footprint),
+  the allowed envelope A (footprint grown by `bottom_margin_m` at the bottom and
+  `top_margin_m` at the surface, plus `overdepth_m`), and the spoil zone, for
+  round, elliptical and rounded-rectangle footprints with rotation. It rejects an
+  empty removal volume, a bottom below the floor clearance, regions that leave
+  the site and a spoil zone that overlaps the allowed top footprint.
+- `metrics.py` spreads each particle as a cube of its own bulk volume over an
+  independent metric grid, finds the supported terrain surface per column and
+  scores volumes from that surface. The mass ledger is origin (required,
+  excavation, spoil, other) by final location (the same plus bucket, airborne,
+  escaped).
+- Commands and results:
+  `.venv/bin/python -m pytest tests/test_earth_hole_target.py -q` gives 6 passed in 29 s
+  (5 before the review follow-ups).
+  `.venv/bin/python -m newton_demo.earth_hole.cli validate --check target --output results/earth_hole/target_validation`
+  exits 0 with all ten checks true; outputs `target_validation.json`,
+  `scenarios.png`, `measurement_error.png`, `command.log`.
+- Measured at the default 20 mm metric grid with 20 mm particles: footprint area
+  and required volume within 0.26 % of analytic for all three shapes (1.08 % at
+  40 mm, 0.06 % at 10 mm). A lattice bed reproduces filled, empty and partly
+  filled cell fractions to 3e-14, and a sharp dense surface to 1e-15 cell heights.
+  One particle 0.2 m above the bed leaves the surface unchanged and is reported
+  as 8e-6 m3 of unsupported volume. A particle only 10 or 20 mm above a dense
+  bed is inside the two-particle gap and does raise its column. The ledger sums
+  to the total mass within 3.4e-10 kg of 899 kg; that is a floating-point check
+  only, because the ledger is a count of the same masses.
+- Thirteen hand-built scenes give the intended verdicts: filled fails (remaining
+  material, bottom coverage); vertical, 52 degree and 34 degree walls all pass;
+  shifted hole, too wide, too deep, compacted-not-removed, spoil outside the
+  zone, spoil heaped on the rim and last load in the bucket each fail for their
+  own reason. A load held above the hole or above the spoil zone with no bucket
+  mask from the caller fails as unsupported material (added after review). A
+  correct hole reads 0.5 % of the required volume as missing, from jittered
+  particles under the hole floor.
+- Metric refinement: over-excavated volume of the too-wide scene is 80.3 %, 88.0 %
+  and 88.9 % of the required volume at 40, 20 and 10 mm. 40 mm is too coarse;
+  20 mm differs from 10 mm by under 1 %.
+
+Decisions, each forced by a measurement:
+
+- Volumes use the supported surface, not cell-by-cell mass differences. With
+  nothing dug and 1 mm of random motion on every particle, the cell-by-cell
+  formula reported over-excavation of 2.9 required volumes with the unclipped
+  mass ratio (a scratch measurement during development, not kept in the tree).
+  The reviewer measured 2.0 required volumes with f clipped to [0, 1] as the
+  spec writes it. The surface version reports 0. The spec formulas are kept,
+  with f taken as the occupancy under the supported surface.
+- Surface changes below a 10 mm dead-band (half a particle spacing) do not count
+  as lowered or raised ground. 1 mm of particle noise moves the worst of 5,400
+  columns by 6.8 mm. In the preserved articulated baseline, soil away from the
+  bucket moved 4.5 mm (median) during the dig, in a small bed that was still
+  slumping into its wall gaps.
+- Material counts as unsupported only above a vertical gap of two particle
+  sizes. On the real settled bed of that preserved run, a one-cell rule cut
+  1.1 % of columns short at 20 mm cells and 50 % at 10 mm; the two-particle rule
+  gives 0 % and 0.04 %.
+- Mass movements are net balances of whole regions. One-way counts of particles
+  crossing a region boundary read 6.7 % of the required mass as spill under the
+  same 1 mm noise; net balances read 0.7 %.
+- Compaction is the volume the retained soil of the excavation column would
+  fill at its initial bulk density, minus the volume it fills now.
+- Ground raised anywhere outside the spoil zone is a failure, including inside
+  the allowed top footprint. Otherwise heaping spoil on the rim passes.
+- Final particles more than three metric cells above the terrain of their own
+  and the eight neighbouring columns count as airborne. They are a ledger
+  location of their own, never delivered material, and fail the hole above the
+  misplaced-mass limit. Before this a held load with no bucket mask passed when
+  it hung above the spoil zone.
+
+Review (round 1, fresh Claude sub-agent, read-only): no blockers. Full text in
+`results/earth_hole/reviews/batch01_round1.md`. Follow-ups applied: the airborne
+rule above, a direct test of the rotation sign, a mirrored-ellipse scene, a
+too-wide vertical hole, a ledger check against the measured pile volume, a
+"skipped" value instead of true when the preserved recording is absent, and
+the corrected statements in this section. `validate --check target` exits 0
+again with ten checks true and now also writes `noise_and_settlement_sensitivity`.
+
+Unresolved or provisional:
+
+- Site layout, hole size and all tolerances in `configs/earth_hole/target.json`
+  are provisional. Batch 5 fixes them from the physics pilot, before any
+  optimization. The 10 % missing/over/misplaced and 15 mm bottom tolerances
+  are not yet justified by physics.
+- Loose soil at the surface reads low by its missing fraction of two cells.
+  Spoil pile heights are therefore lower bounds until checked on real piles.
+- The metric has seen real MPM particles only in one settled bed from the old
+  3R scene. Dug holes and dumped piles from Newton arrive with Batch 4.
+- The next scene must fill the bed wall to wall and wait for a measured settled
+  state before the initial terrain is recorded, given the slumping seen above.
+- The false-signal check holds at one operating point only (reviewer finding,
+  reproduced by `sensitivity_checks`). With 1 mm of random motion the worst
+  column moves 6.8 mm on a bed with 10 % lattice jitter, 10.4 mm at 20 % and
+  193 mm at 30 %, where two stacked cells under 0.5 occupancy end the soil
+  stack early (2.0 % false over-excavation). 3 mm of independent motion reads
+  5.1 % over-excavation and 6.9 % compaction in an undug bed. The real settled
+  bed has a cell-occupancy spread between the 20 % and 30 % cases. The dead
+  band and the stack rule are therefore unproven for disturbed soil and must be
+  set from measured scatter on Batch 4 particles before tolerances are frozen.
+- The compaction limit is too tight for its region. It is 5 % of the required
+  volume but is measured over the whole top-footprint column, about 14 times
+  larger. A correct hole whose retained bed settles uniformly by 1 mm reads
+  3.0 %, and by 2 mm reads 6.9 % and fails. Batch 5 must set this limit, or
+  narrow its region, from the settlement the physics shows.
+- The dead band also hides thin scattered spill. The reviewer placed 8 % of the
+  dug soil as single particles on the rim inside the allowed top footprint; it
+  read as 5.6 % raised ground and passed, and no mass check applies there.
+- A full-height pillar on 9 % of the bottom footprint passes the 90 % coverage
+  limit; the maximum bottom error is reported but not limited.
+
+### Batch 2: contact diagnosis on the preserved 3R machine (implemented, validated and approved in review round 2)
+
+New files: `src/newton_demo/earth_hole/{contact,contact_report}.py` and
+`tests/test_earth_hole_contact.py`. `scene.py` holds the two functions the repair
+needs, `union_mesh` and `collider_model`. `cli.py` gained `diagnose --stage` and
+`validate --check contact`. No `earth_articulated` source, configuration or
+result changed. The diagnostic environment subclasses the preserved one and adds
+logging that reads state and writes only its own buffers. For the watertight
+repair it also replaces the module attribute `environment.make_soil` in memory
+while the preserved constructor runs and restores it afterwards.
+
+Commands, run one at a time on the A100. Raw outputs are under
+`results/earth_hole/numerics/contact/<stage>/`, the report under `report/` there.
+
+```bash
+for stage in reproduce variability repair sweep leak geometry scenes depth qualify watertight; do
+  .venv/bin/python -m newton_demo.earth_hole.cli diagnose --stage $stage --output results/earth_hole/numerics/contact
+done
+.venv/bin/python -m newton_demo.earth_hole.cli validate --check contact --output results/earth_hole/numerics/contact
+```
+
+`validate --check contact` exits 0 with all eight checks true in 22 s on the CPU.
+It reads the saved stage outputs and writes `contact_validation.json`, 18 CSV
+tables and six figures (`failure_timelines`, `variability`, `sweep`, `scenes`,
+`repairs`, `crossings`). The checks are: preserved failures reproduced, logging
+does not change physics, static load balances, impulse accounting closes, graph
+capture changes nothing, watertight hold
+keeps the load and the dump empties the bucket, the conservative case passes at
+both references, and the repair leaves the load unchanged.
+
+#### What was already correct
+
+- Reproduction. All four preserved finer-reference failures rerun from their
+  saved `config.json` and `parameters.json`, with and without the new logging,
+  give a maximum relative difference of 0.0 and the same failure reasons in all
+  8 runs (82 to 84 s each).
+- Impulse accounting. Over the 24 variability runs (the residual is summed over
+  the four worlds of a run) the change of total soil
+  momentum matches gravity plus the harvested collider impulses within 0.004 %
+  of the impulse on the moving bodies. A CPU test shows the balance fails when
+  the impulse has the wrong sign or is counted twice.
+- Static load. During the hold the soil force on the arm equals the carried
+  weight within 0.02 %, and the joint moments from the wrench, from the weight
+  and from the controller agree within 0.31 %. Force point, frame and centre of
+  mass are therefore consistent.
+- One world against a batch. Each preserved failure alone in one world differs
+  from the same path among 4 or 2 worlds by at most 0.16 % in path error, 0.52 %
+  in peak force, 0.38 % in energy and 1.9 % in retained mass. The final
+  wall-penetration number differs by 20 to 89 %, because it is the depth of one
+  particle.
+- CUDA graph capture and 40 rigid iterations change nothing (0.0). A rigid step
+  of 0.3125 ms with the controller at the same rate changes peak force by at most
+  0.5 %. Doubling the settle time changes it by at most 0.8 %.
+
+#### Variability at the two preserved references
+
+Six paths (four K6, two K8) over six particle samplings at the nominal reference
+(40 mm grid, 5 ms coupling, 1.25 ms rigid step, 50 MPM iterations) and at the
+finer one (30 mm, 2.5 ms, 0.625 ms, 100 iterations), both with 8 particles per cell. That is 72 pairs in 24
+runs, about 29 s and 115 s per four-world run.
+
+| Reference | Pairs passing the preserved gates | Tracking failures | Wall-penetration failures | Floor leaks | Closed-wall passage above 1 % |
+|---|---|---|---|---|---|
+| nominal | 19 of 36 | 4 | 12 | 7 | 23 |
+| finer | 5 of 36 | 26 | 6 | 20 | 0 |
+
+Scatter between samplings is 0.9 to 1.1 % on peak force, 0.6 to 0.7 % on
+estimated pump energy, 0.8 to 1.1 % on path error and 1.9 to 5.5 % on retained
+mass. The shift from the nominal to the finer reference is far larger: peak
+force +9.8 to +18.9 %, energy +4.6 to +11.2 %, path error +11.5 to +21.6 % and
+retained mass +15.5 to +41.6 %. So the same failure types appear at both
+references, and the preserved scene does not meet the 10 % inter-reference
+target at 8 particles per cell.
+
+#### The four preserved failures
+
+| Case | Preserved reasons | Path error at nominal, mean of six | Shift at the finer reference | Tracking failures (nominal, finer) | Wall-penetration failures (nominal, finer) |
+|---|---|---|---|---|---|
+| `k6_cem` | tracking | 46.4 mm of 50 | +16 %, force +18 % | 0/6, 6/6 | 4/6, 0/6 |
+| `k6_finite_difference` | wall penetration, tracking | 50.1 mm of 50 | +22 %, force +13 % | 4/6, 6/6 | 3/6, 1/6 |
+| `k6_surrogate` | wall penetration | 43.0 mm of 50 | +16 %, force +19 % | 0/6, 4/6 | 1/6, 2/6 |
+| `k8_surrogate` | tracking | 47.7 mm of 50 | +14 %, force +15 % | 0/6, 6/6 | 3/6, 1/6 |
+
+Tracking: the three paths that fail tracking sit 0 to 7 % under the 50 mm limit
+at the reference they were optimized on. The finer reference gives 13 to 19 % more soil
+force, the PD controller deflects in proportion, and the limit is crossed. This
+is a load difference between the references, not a contact defect.
+
+Wall penetration: the preserved gate reads the depth of the single deepest
+particle at the end of the run. It trips in 0 to 4 of 6 samplings at either
+reference, so it follows the sampling. The cause is in the next section.
+
+#### Cause of the wall crossings and floor leaks
+
+The installed implicit MPM solver (`implicit_mpm_model._create_body_collider_mesh`
+and `_merge_meshes`) concatenates the box meshes of a body, and all static
+shapes of a world, into one collider mesh. Where two boxes touch, both faces
+stay in the mesh, inside the solid. The solver takes the sign of the collider
+distance from the average face normal, which is undefined along those seams.
+
+- For the preserved bucket the concatenated mesh has 0.02675 m2 of faces with
+  solid on both sides. A union surface of the same four boxes has none and
+  encloses the same 0.0062775 m3 (CPU test).
+- Of 291 wall crossings logged with box colliders (the count leaves out the
+  no-rewind, kinematic and `project_outside` cases, which logged 2,534 more;
+  stages sweep, leak, 40 mm
+  walls, scenes and depth), 290 left the cavity within 6 mm of its floor (median
+  0.04 mm), so they sank through the top of the bottom plate. That alone does
+  not point at the seams. Their position along the plate does: 94.5 % were
+  within 15 mm of the back wall or a side wall, where a wall stands on the
+  plate (62 % back wall, 54 % side wall). The variability stage ran
+  before exit positions were logged and is not in this count.
+- All 25 floor exits with a logged position are at the foot of a bed wall, where
+  the wall stands on the ground plane (y = ±0.341 to ±0.357 m or x = -0.553 m).
+  They are 6 distinct spots: the four worlds of a run share one particle cloud,
+  and the two stages that logged positions (leak and 40 mm walls) repeat them.
+  None is under the bucket, whose lowest point was 0.08 to 0.48 m above the
+  ground at the time. A particle more than
+  1.73 cells inside a collider is outside the solver's distance query and is no
+  longer held, which is why leaked particles end more than 100 m below ground.
+
+#### Candidate changes, same paths and samplings before and after
+
+| Candidate | Reference | Pairs | Wall-penetration failures | Floor leaks | Passage above 1 % | Unaccounted momentum | Mean peak force | Mean estimated energy |
+|---|---|---|---|---|---|---|---|---|
+| `project_outside` after each MPM step | nominal | 24 | 9 to 0 | 5 to 4 | 16 to 0 | 0.004 % to 7.4 % | 2202 to 809 N | 1422 to 1153 J |
+| `project_outside` | finer | 24 | 3 to 0 | 13 to 5 | 0 to 0 | 0.001 % to 3.6 % | 2561 to 1781 N | 1553 to 1393 J |
+| 40 mm bucket walls | nominal | 12 | 4 to 6 | 4 to 4 | 8 to 9 | 0.004 % to 0.004 % | 2199 to 2783 N | 1422 to 1631 J |
+| 40 mm bucket walls | finer | 12 | 2 to 2 | 7 to 8 | 0 to 1 | 0.001 % to 0.001 % | 2558 to 2835 N | 1554 to 1739 J |
+| watertight collider surfaces | nominal | 24 | 9 to 0 | 5 to 0 | 16 to 0 | 0.004 % to 0.001 % | 2202.3 to 2198.6 N (-0.17 %) | 1422.5 to 1421.8 J (-0.05 %) |
+| watertight collider surfaces | finer | 24 | 3 to 0 | 13 to 0 | 0 to 0 | 0.001 % to 0.001 % | 2560.6 to 2563.7 N (+0.12 %) | 1552.9 to 1554.1 J (+0.08 %) |
+
+- `project_outside` is rejected. It moves particles with no reaction on the arm,
+  so the impulse accounting no longer closes, the load falls by 30 to 63 %, and
+  floor leaks remain.
+- Thicker walls are not adopted. 40 mm walls keep the seams and the crossings,
+  and they are a physical change that raises the load 11 to 27 %. With 60 mm
+  walls all four preserved paths fail their own floor or end-wall screening, and
+  with 50 mm one does, so those could not be compared at all.
+- Watertight collider surfaces are adopted. Every solid the soil touched keeps
+  its shape. The chassis box and the ground plane outside the bed walls are not
+  in the watertight set; no soil reached either in any run (escaped mass 0). Links
+  and bucket are the union of their preserved boxes, and the bed is its four
+  walls on a 0.1 m slab whose top is the old ground plane. The soil solver reads
+  a second, shape-only model for these surfaces and takes poses, centres of mass
+  and contact inertia from the rigid model as before. Tracking failures stay (4
+  to 4 and 16 to 15), as expected for a load effect. At 8 particles per cell the
+  largest particle depth in a wall slab falls from 12.5 mm to 3.7 mm and 1.5 mm.
+
+#### One factor at a time, from the finer reference
+
+Mean and largest relative change over the four K6 paths, one sampling. Scatter
+between samplings is about 1 %.
+
+| Factor | Path error | Peak force | Note |
+|---|---|---|---|
+| coupling step 5 ms (from 2.5) | -3.2 % | -2.7 % (largest -3.6 %) | floor leak in 4 of 4 worlds |
+| coupling step 1.25 ms | +2.1 % | +2.0 % (largest +4.6 %) | no leak |
+| rigid step 0.3125 ms with controller | 0.0 % | -0.1 % | |
+| MPM iterations 50, 200 (from 100) | -0.3 %, +0.3 % | -0.2 %, +0.4 % | |
+| 27 particles per cell (from 8) | +20.8 % | +12.4 % (largest +23.6 %) | all four paths fail tracking |
+| no proxy rewind | -55 % | -7.6 % | about 100 % of the cavity mass crosses a wall |
+| kinematic collider (zero contact inertia) | -26 % | +516 % | |
+| bed walls 0.2 m from the soil block (from 0.1) | -35.0 % | -34.0 % | retained mass -19.9 % |
+| same 10 mm particle cloud, 1.25 ms, 200 iterations, on a 40, 30, 20 mm grid | +14 %, +19 %, +2 % | +12.5 %, +12.0 %, +2.2 % | 64, 27 and 8 particles per cell |
+
+Reading: the load follows the number of particles per cell. Going from 8 to 27
+raises peak force 1 to 24 % per path (mean 12 %) and path error 19 to 23 %.
+With 27 or more per cell the 40 mm and 30 mm grids agree within 3.3 % per path
+on peak force; retained mass still differs by 6.5 to 27.8 % and path error by
+2.5 to 5.2 %. With 8 per cell the 30 mm and 20 mm grids agree within 6 % on
+force (retained mass 15 to 23 % apart), although those two runs also differ in
+coupling step and iterations. The three fixed-cloud rows change grid, particles
+per cell, coupling step and iterations together, so they are not one-factor
+rows. Coupling step, iteration count and settle time each move the load by
+under 5 %. Rigid step and controller rate were changed together, once, from
+0.625 to 0.3125 ms (-0.1 %). The nominal reference's 1.25 ms rigid step with
+its 800 Hz controller was never isolated, and neither was the 40 mm grid at 8
+per cell. Coupling step (-2.7 %) and iterations (-0.2 %) explain about 3 of the
+14 points by which the nominal mean force (2202 N) sits below the finer one
+(2561 N). No sweep row isolates the 40 mm grid at 8 per cell. The direct evidence
+for particles per cell is the gap between the two references: 16.6 % at 8 per
+cell (2199 against 2564 N) and 4.3 % at 27 (2731 against 2848 N). The proxy rewind and the effective
+contact inertia are both needed. The gap between the soil block and the bed
+walls is a physical layout effect: the free-standing block slumps into it before
+the dig starts.
+
+#### Conservative contact case
+
+Preserved machine, bed and K6 paths, watertight collider surfaces. Physical
+checks per pair: static force within 1 %, static joint moments within 2 %,
+impulse accounting within 1 %, closed-wall passage at most 1 % of peak cavity
+mass, no soil below the floor and none outside the bed walls.
+
+| Particles per cell | Reference | Pairs passing all physical checks | Mean peak force | Sampling std, force and energy | Largest shift from nominal: force, energy, retained mass, path error |
+|---|---|---|---|---|---|
+| 8 | nominal | 24 of 24 | 2199 N | 0.8 %, 0.6 % | |
+| 8 | finer | 24 of 24 | 2564 N | 1.0 %, 1.0 % | +18.8 %, +11.8 %, +37.2 %, +22.1 % |
+| 27 | nominal | 12 of 12 | 2731 N | 0.5 %, 0.5 % | |
+| 27 | finer | 12 of 12 | 2848 N | 0.5 %, 0.8 % | +9.9 %, +5.8 %, +10.5 %, +11.2 % |
+
+The acceptance is met: a contact and retention case passes the physical checks
+at two numerical settings, with measured scatter. At 27 particles per cell the
+two references also agree within the 10 % target on peak force and energy. The
+force margin is thin (9.9 % on one path) and rests on three samplings. A run of
+four worlds takes 51 s at the nominal reference and 211 s at the finer one with
+27 particles per cell, against 29 s and 115 s with 8. One standard error on the
+force shift is about 0.7 points, so 9.9 % is not distinguishable from 10 %.
+
+Particles sit deeper in the 25 mm bucket walls at 27 per cell than at 8. During
+the path the deepest particle centre is 7.0 to 12.3 mm inside a wall in all 12
+nominal worlds (12.5 mm is the wall's mid-plane), with up to 33 g deeper than
+6.25 mm. At the finer reference it is 4.2 to 7.4 mm, over 6.25 mm in 4 of 12
+worlds, up to 3.2 g. At the end of the run the depth is at most 5.2 mm and
+3.4 mm, no soil is deeper than 6.25 mm, and closed-wall passage is 0 in all 24
+worlds, so every gate passes. The passage monitor counts cavity-to-outside
+transitions only. It does not rule out soil resting inside a plate during the
+path, and no particle positions were saved for this stage.
+
+The preserved 50 mm tracking gate still fails on most paths with 27 particles
+per cell (path error 49 to 67 mm nominal, 54 to 74 mm finer). Against 8 particles per cell with the same samplings, the density the paths
+were optimized on, peak soil force is 13 to 33 % higher per pair at the nominal
+reference and 0 to 24 % higher at the finer one. That is left as it is. No limit, controller gain or bucket
+dimension was changed.
+
+Hold and dump scenes on the same machine, one world each:
+
+| Scene | Reference | Colliders | Closed-wall passage | Cavity plus wall-skin mass, hold start to end | Emptied by the dump |
+|---|---|---|---|---|---|
+| 8 s hold | nominal | boxes | 62 g | 2.905 to 2.917 kg | |
+| 8 s hold | finer | boxes | 26 g, 15 g of it during the hold | 3.630 to 3.609 kg | |
+| 8 s hold | nominal | watertight | 0 | 2.843 to 2.843 kg | |
+| 8 s hold | finer | watertight | 0 | 3.681 to 3.686 kg | |
+| dump | nominal, finer | boxes | 49 g, 5 g | | 100 % |
+| dump | nominal, finer | watertight | 0, 0 | | 100 % |
+
+The strict cavity mass alone falls 1 to 15 % during a hold while particle centres
+settle a few millimetres into the wall faces. Cavity plus wall skin is the
+carried mass used here.
+
+#### Deeper bed: not conclusive
+
+`diagnose --stage depth` lowers the floor 0.15 m and lifts pivot, soil surface
+and paths together. Peak force falls 32 to 64 % and retained mass 60 to 100 % at
+all three settings tried.
+
+Slump alone is large enough to explain it. Floor distance is not separated: no
+run holds the slump fixed while the floor moves. The preserved soil block stands free,
+0.1 m from the bed walls, and a taller block slumps more before the dig. The same
+stage measures the soil surface under the bucket's track at the end of the 0.6 s
+settle (`depth/settled_surface.json`, highest particle centre per 50 mm of track
+inside the bucket width, one world, sampling 42):
+
+| Reference | Block height | Mean surface drop over the dug span | Largest |
+|---|---|---|---|
+| nominal | 0.25 m (preserved) | 36 mm | 45 mm |
+| nominal | 0.40 m | 110 mm | 123 mm |
+| finer | 0.25 m (preserved) | 26 mm | 33 mm |
+| finer | 0.40 m | 102 mm | 115 mm |
+
+The deepest reference cut is 154 mm below the original surface. The deeper bed
+therefore leaves about 45 to 50 mm of cut where the preserved bed leaves 120 to
+130 mm. The stage cannot say whether a rigid floor near the cut changes the
+load. Two side observations: the preserved bed itself has dropped 26 to 36 mm
+when the dig starts, and it drops 10 mm more at the nominal reference than at
+the finer one. That makes the nominal cut shallower and probably contributes to
+the gap between the references in the old scene. Its share is not quantified.
+The largest particle speed at the end of the settle is 0.11 to 0.12 m/s
+(nominal) and 0.03 to 0.04 m/s (finer), so the block is still moving when the
+dig starts.
+
+#### Decisions
+
+- In the new scene the soil never collides with the rigid model's box shapes.
+  Every body and the site get one watertight collider surface built from the
+  same boxes. The four-joint machine keeps its 25 mm bucket walls.
+- `project_outside` is not used.
+- The new site fills its container wall to wall, so the bed does not slump
+  before the first cycle, and it has a floor slab in place of the ground plane.
+- Particle spacing is its own parameter in the new scene. The pilot starts at 27
+  particles per 40 mm cell. The numerical freeze is Batch 6.
+- Gates in the new scene are mass based (closed-wall passage as a fraction of
+  peak cavity mass, mass below the floor), not the depth of one particle.
+- Limits used here are in `contact_report.LIMITS`. Six were set before the
+  sweeps. The 2 % load limit for a numerical repair was set after one smoke test
+  and before the full watertight stage. The 1 % hold limit was written after the
+  hold scenes had run and is reported as such.
+
+#### Unresolved
+
+- The preserved scene at 8 particles per cell misses the 10 % inter-reference
+  target (force +18.8 %, energy +11.8 %). The preserved optimization results keep
+  that caveat. They are not rerun.
+- At 27 particles per cell every preserved optimized path fails the preserved
+  tracking gate at the finer reference. No preserved path is certified by this
+  batch. A valid seed case allows development to go on.
+- Whether a rigid floor one cell under the cut inflates the load is not
+  resolved on the old scene (see the deeper-bed section). It is measured in the
+  Batch 4 pilot on the wall-to-wall site.
+- 64 particles per cell was only run on the 40 mm grid, so "27 is enough" rests
+  on two grids agreeing, not on a density series at one grid.
+- The watertight repair was run on the four K6 paths, not the two K8 paths.
+- At 27 particles per cell on the 40 mm grid, particle centres reach the
+  mid-plane of the 25 mm bucket wall during the path (see the conservative
+  case). Passage is 0, but the wall is thinner than a cell. The Batch 4 pilot
+  and the Batch 6 freeze track this depth on the new machine.
+- Rigid step and controller rate at the nominal 1.25 ms were not isolated.
+- One watertight smoke test overlapped the 40 mm wall stage on the GPU. The
+  wall-seconds of `geometry_wall_40mm` are therefore not clean timings. No
+  timing above comes from that stage.
+- The reference-pose effective inertia is still a pose-independent
+  approximation of the articulated contact mobility.
+
+#### Tests
+
+CPU: `.venv/bin/python -m pytest tests/test_earth_hole_robot.py tests/test_earth_hole_episode.py tests/test_earth_hole_target.py tests/test_earth_hole_contact.py -q -k "not gpu"`
+gives 21 passed, 2 deselected (102 s).
+
+GPU and preserved regression tests in one run, after the last diagnostic stage:
+`.venv/bin/python -m pytest tests/test_earth_hole_contact.py tests/test_earth_hole_target.py tests/test_earth_articulated.py tests/test_articulated_leakage.py tests/test_articulated_reconciliation.py tests/test_smoke.py tests/test_newton_earth.py -q`
+gives 42 passed in 505 s. That includes the two GPU contact tests (the logged
+run equals the preserved environment bit for bit and closes momentum, 52 s; the
+sampling that leaks with box colliders keeps its soil with watertight surfaces
+at the same peak force within 3 %, 48 s) and the preserved pendulum, UR10,
+cable, excavation and articulated tests. `scripts/validate_articulated_delivery.py --sources-only`
+prints "Source checks passed" after the last edit of this batch. That script rewrites
+`results/earth_articulated_corrected/source_freeze_check.json` on every run. The
+file holds source hashes and fixed strings with no timestamp, and the check
+reports the preserved sources unchanged, so its content is the same as before.
+It is the one file in a preserved results tree that this work has rewritten (by
+me and once by the round 2 reviewer). The check is not run again.
+
+New tests in `tests/test_earth_hole_contact.py` (8 in total): the passage monitor
+separates a wall crossing from a mouth exit, the floor monitor keeps the first
+sample below the limit, the momentum balance closes only with the impulse on the
+collider, the static balance recovers a known load about each joint, the union
+surface keeps the bucket volume and has no face inside the solid, and the deeper
+bed keeps the joint reference.
+
+### Batch 3: four-joint machine in air (implemented, validated and approved in review round 1)
+
+New files: `src/newton_demo/earth_hole/{machine,motion,actuation,episode,simulate,recording}.py`,
+`make_machine` in `scene.py`, `configs/earth_hole/air.json` and
+`tests/test_earth_hole_robot.py`. `cli.py` gained `simulate` and `replay`. No
+`earth_articulated` file changed, and the 3R tests pass (they are in the
+42-test GPU run recorded under Batch 2).
+
+- Machine. A swing joint about world +Z at (-0.8, 0) carries a 150 kg upper
+  structure with an explicit inertia (5.07 kg m2 about the vertical through its
+  own centre, which is 0.2 m behind the swing axis, so 11.07 kg m2 about the axis) and the
+  preserved boom, stick and bucket (35, 18 and 8 kg, 25 mm bucket walls). The
+  boom pivot sits 0.1 m ahead of the swing axis at 0.48 m height. The chassis is
+  fixed and Newton's implicit joint drives are off. The swing inertia of the
+  whole machine about the axis is 31.3 kg m2 in the park pose.
+- Motion. Task coordinates are radius, height, pitch and yaw of the cutting lip.
+  A cycle is a list of phases, each a clamped B-spline (cubic from four control
+  points up, a quadratic with three, a line with two) with a duration and
+  an optional dwell. `motion.build` rejects a path that breaks reach, cylinder
+  stroke, joint or cylinder speed, joint acceleration, tool speed and
+  acceleration, pitch rate or
+  floor clearance, and counts the free variables (20 for `reference`, 24 for
+  `wide`).
+- Actuation. The three cylinders are the preserved quasi-static model. The swing
+  motor is quasi-static too, with a displacement of 8e-5 m3/rad and mechanical
+  and volumetric efficiencies of 0.90 and 0.95. All four draw from one pump at
+  one supply pressure, so a lightly loaded actuator pays the throttling loss.
+  There is no regeneration: an overrunning actuator returns no energy. A braking
+  swing motor still draws its displacement flow at the shared supply pressure,
+  as the preserved cylinders do. That braking draw is about half of the swing
+  share below (117 of 233 J in `reference`, 248 of 471 J in `wide`), against 9
+  and 18 J of positive swing work, so the swing share is not drive work.
+- Controller. PD plus gravity compensation on its own clock (`control_dt_s`),
+  sampled and held between rigid steps, so a rigid-step sweep does not change
+  the controller.
+
+Commands and results:
+
+```bash
+.venv/bin/python -m pytest tests/test_earth_hole_robot.py -q          # 7 passed, CPU
+.venv/bin/python -m newton_demo.earth_hole.cli simulate --config configs/earth_hole/air.json --output results/earth_hole/air
+.venv/bin/python -m newton_demo.earth_hole.cli replay --run results/earth_hole/air/reference --viewer gl --record
+.venv/bin/python -m newton_demo.earth_hole.cli replay --run results/earth_hole/air/wide --viewer gl --record
+```
+
+| Cycle | Duration | Swing | Peak lip error | Phase deadlines met | Estimated pump input | Swing, boom, stick, bucket share | Peak flow of 8.0e-4 m3/s | GPU wall time |
+|---|---|---|---|---|---|---|---|---|
+| `reference` | 17.5 s | 0 to 0.757 rad | 0.31 mm | 5 of 5 | 4040 J | 233, 477, 1605, 1725 J | 5.0e-4 | 4.5 s |
+| `wide` | 19.5 s | -0.35 to 1.10 rad | 0.34 mm | 5 of 5 | 3972 J | 471, 422, 1449, 1630 J | 3.9e-4 | 5.0 s |
+
+Both cycles are feasible under the declared limits (50 mm tracking, 30 mm and
+0.1 rad arrival). Setup, including graph capture, takes 21.9 s. The same cycles
+on the CPU gave 0.31 mm and 4040 J, and 0.34 mm and 3972 J. The estimated pump
+input is never negative (minimum 0.000 W and 0.004 W) while the signed actuator
+power falls to -61 W and -63 W, which is the declared no-regeneration
+convention. The energy is a quasi-static estimate, not a measured consumption.
+
+Recordings: Newton ViewerGL on software EGL (llvmpipe), saved body poses only,
+no new physics and no resampling. `reference` has 501 frames and `wide` 558, at
+28.57 frames per second, all decoded from the MP4. I looked at the saved frames:
+the machine, the swing and both lip paths are visible.
+
+What the seven tests cover: forward kinematics against Newton body frames and
+the swing direction, the inverse round trip and analytic Jacobians against
+finite differences, cycle continuity, variable count and rejection of bad paths,
+cylinder virtual work with motor efficiency and the shared pump, the GPU-free
+controller against a CPU reference on its own clock, swing torque sign and
+inertia against the rigid model, and a missed deadline that is still reported
+when the dwell recovers.
+
+Review round 1 (fresh independent Claude sub-agent, read-only): approve, no
+blockers. It recomputed peak lip error, energy and its split, peak flow, minimum
+pump power, deadlines and swing inertia from the saved files and they match. It
+reran both cycles on the CPU without the captured graph and matched the saved
+GPU history to 1.2e-7 rad. Corrections applied after it: the inertia axis and
+B-spline degree statements above, a lip acceleration assertion in
+`motion.build` (peak 0.71 and 0.58 m/s2 of 3.0), two tighter test tolerances and
+the swing braking sentence. 7 tests pass after the changes. Full text:
+`results/earth_hole/reviews/batch03_round1.md`. Not checked by the reviewer: a
+captured-graph run with the controller period longer than the rigid step.
+
+Not done in this batch: no soil, no moving chassis, no fluid circuit. The
+effective contact masses the soil coupling will use at the park pose are 4341,
+162, 59.8 and 16.7 kg for the four bodies; they are pose-independent
+approximations.
+
+
+### Batch 4: one scoop, swing, dump and return in soil (implemented, validated and approved in review round 2; pilot check open on the final surface between settings)
+
+New or changed files: the soil path of `earth_hole/{episode,simulate,recording}.py`,
+`make_soil`, `site_boxes` and `soil_points` in `scene.py`, `pilot_report.py`,
+`configs/earth_hole/single_cycle.json`, `tests/test_earth_hole_episode.py`.
+`cli.py` gained `simulate --override`, `validate --check pilot` and soil
+replay. No `earth_articulated` file changed.
+
+- Scene. The soil bed fills a closed tray (floor slab and four walls, 0.1 m
+  thick) over x -0.5 to 0.7 m and y -0.5 to 1.3 m, 0.26 m deep. The settled
+  surface is at 0.2546 m at the nominal setting. The hole is on the arm axis at
+  radius 0.9 m. The spoil zone is a 0.7 m circle at swing angle 0.757 rad. The
+  four moving bodies, the chassis and the tray collide with the soil as
+  watertight unions of the boxes the rigid model shows. Contact mobility is the
+  reference-pose effective mass of each body, as in the preserved study.
+- Episode. The bed settles for 0.6 s under the parked machine. A cycle then
+  runs on the same particles. Nothing is reset, deleted or moved by hand between
+  dig and dump. The soil leaves the bucket by the bucket rotating about a held
+  wrist over the spoil zone.
+- Monitors over the whole cycle: closed-wall passage and deepest particle centre
+  in a wall, particles below the floor, soil momentum against collider impulse,
+  cavity mass, and the mass ledger by origin and final location.
+- Flags. `valid_physics` is finite state, wall passage within the Batch 2 limit,
+  momentum residual within the Batch 2 limit and nothing below the floor.
+  `feasible` adds lip tracking within 50 mm, arrival at each phase deadline,
+  pump flow within its limit and finite values. Torque saturation and joint
+  speed are reported but are not failure reasons. No saved feasible run
+  saturates, and peak joint speeds are 0.48, 0.34, 0.80 and 1.90 rad/s against
+  limits of 1.5, 2, 2.5 and 3 rad/s. `task_success` adds a settled bed and the hole criteria.
+  One scoop cannot dig the hole, so `task_success` is false here by design.
+
+Commands:
+
+```bash
+.venv/bin/python -m newton_demo.earth_hole.cli simulate --config configs/earth_hole/single_cycle.json --output results/earth_hole/pilot/nominal_40mm
+.venv/bin/python -m newton_demo.earth_hole.cli simulate --config configs/earth_hole/single_cycle.json \
+  --override '{"simulation": {"grid_spacing_m": 0.03, "particle_spacing_m": 0.01, "coupling_dt_s": 0.0025, "rigid_dt_s": 0.000625, "mpm_iterations": 100, "cells_per_world": 65536}}' \
+  --output results/earth_hole/pilot/refined_30mm
+.venv/bin/python -m newton_demo.earth_hole.cli validate --check pilot --output results/earth_hole/pilot
+.venv/bin/python -m newton_demo.earth_hole.cli replay --run results/earth_hole/pilot/nominal_40mm/scoop --viewer gl --record
+```
+
+The pilots after `nominal_40mm` were started by
+`/tmp/claude-1002/s/004987295324/scratchpad/design/queue.sh`, which writes the
+command as the first line of `results/earth_hole/pilot/<case>.log`. The first
+four (`nominal`, `scoop2`, `scoop3`, `nominal_40mm`) were started by hand and
+their logs hold no command. Their commands are:
+
+```bash
+.venv/bin/python -m newton_demo.earth_hole.cli simulate --config configs/earth_hole/scoop_free_pitch.json --output results/earth_hole/pilot/nominal
+.venv/bin/python -m newton_demo.earth_hole.cli simulate --config configs/earth_hole/scoop_path_pitch.json --output results/earth_hole/pilot/scoop2
+.venv/bin/python -m newton_demo.earth_hole.cli simulate --config configs/earth_hole/single_cycle.json --output results/earth_hole/pilot/scoop3
+```
+
+The two rejected stroke configs are copies of the `scoop/config.json` those runs
+saved. They differ from `single_cycle.json` only in `cycles` and `note`. Each
+pilot ran alone on the GPU. After the review I ran `nominal_40mm` again with
+today's code into `results/earth_hole/pilot/nominal_rerun`. Final particles,
+body poses, joint history and snapshots are bit-identical. Wall times differ,
+and the soil momentum and collider impulse sums differ by about 1e-13 (the
+order of a float64 atomic sum).
+
+#### Finding the scoop
+
+The first two lip paths were not feasible. The cause was the bucket, not the
+solver. With a free pitch the heel of the 0.24 m bottom plate sat 76 mm and
+128 mm below the ground its own lip had cut, so the plate pressed into uncut
+soil. In the second path the boom saturated at 2400 N m and the lip fell 93 mm
+behind. No limit, gain, material or bucket dimension was changed. The fix is in
+the reference: the pitch keeps the heel on the track the lip has already cut,
+less 0.04 rad of clearance. The third path does that and is the `scoop` cycle
+in `single_cycle.json` (19.0 s, 52 free variables).
+
+| Path | Plate below its own cut | Feasible | Peak lip error | Peak boom torque | Peak cavity mass | Spoil gain |
+|---|---|---|---|---|---|---|
+| first (free pitch) | 76 mm | no, tracking | 52.1 mm | 2213 N m | 0.84 kg | 0.81 kg |
+| second (pitch along the path) | 128 mm | no, tracking | 93.3 mm | 2400 N m (limit) | 3.49 kg | 3.74 kg |
+| `scoop` (heel on the cut) | 1.3 mm | yes | 18.6 mm | 416 N m | 4.29 kg | 4.58 kg |
+
+Limits: 50 mm tracking, 2400 N m boom torque. The plate column is
+`dig.plate_intrusion` over the dig phase against flat ground at 0.2546 m.
+
+Where the soil of the `scoop` cycle goes at the nominal setting, from the
+ledger: 8.30 kg leaves the hole region, 4.58 kg ends in the spoil zone and
+3.71 kg ends on other ground, mostly in a heap up to 0.08 m high on the machine
+side of the cut. That heap was never in the bucket: of the soil that ended
+on other ground, 4 g was inside the bucket at any saved snapshot. A further
+5.2 kg of soil from the required region ends in the ring between the bottom
+footprint and the edge of the allowed top footprint, mostly on the machine
+side. Since Batch 5 that counts as material outside the spoil zone (see the
+Batch 5 entry). The lip
+enters the ground at t = 4.03 s. The cavity monitor reads 4.07 kg at t = 5.5 s
+and peaks at 4.29 kg: the last 3 s of the stroke add about 0.2 kg while the
+bucket keeps moving through soil. Batch 5 traces the heap to the plate pushing
+soil ahead of the lip. Bucket and escaped mass at the end are 0, airborne mass
+is 3.7 g (49.6 g at the finer setting), and the ledger closes to 0.0 kg.
+
+#### Pilot matrix
+
+One `scoop` cycle per case, 19.0 s simulated. All eight cases: `valid_physics`
+true, `feasible` true, 5 of 5 phase deadlines met, closed-wall passage 0 kg,
+nothing below the floor, momentum residual 3.1e-5 to 4.9e-5 (limit 0.01), bed
+settled at the end (99th percentile particle speed at most 2.2e-5 m/s, limit
+0.02), ledger residual 0.
+
+| Case | Particles | Peak lip error | Estimated pump energy | Peak boom, stick, bucket torque (N m) | Spoil gain | Dug | Deepest centre in a wall | Wall time (per simulated s) | GPU pool |
+|---|---|---|---|---|---|---|---|---|---|
+| `nominal_40mm` (40 mm grid, 27 per cell, 5 ms, 50 iterations) | 243,000 | 18.6 mm | 4181 J | 416, 374, 131 | 4.58 kg | 8.30 kg | 12.5 mm | 99 s (5.2) | 1.71 GB |
+| `refined_30mm` (30 mm, 27 per cell, 2.5 ms, 100 iterations) | 561,600 | 17.5 mm | 4201 J | 424, 385, 135 | 5.29 kg | 9.09 kg | 8.2 mm | 377 s (19.8) | 3.57 GB |
+| `coarse_8ppc` (40 mm, 8 per cell) | 70,200 | 13.8 mm | 4129 J | 414, 255, 97 | 4.29 kg | 6.94 kg | 1.7 mm | 59 s (3.1) | 0.69 GB |
+| `two_worlds_hold` (world 0; world 1 holds the park pose) | 2 x 243,000 | 18.6 mm | 4184 J | 417, 374, 131 | 4.64 kg | 8.32 kg | 12.5 mm | 158 s (8.3) | 2.05 GB |
+| `two_worlds_same` (world 0; world 1 digs too) | 2 x 243,000 | 18.6 mm | 4184 J | 417, 374, 131 | 4.64 kg | 8.32 kg | 12.5 mm | 156 s (8.2) | 2.05 GB |
+| `deep_bed` (floor 0.12 m lower) | 352,350 | 18.0 mm | 4173 J | 416, 358, 124 | 4.59 kg | 8.15 kg | 12.5 mm | 106 s (5.6) | 2.53 GB |
+| `mass_half` (contact mass x 0.5) | 243,000 | 18.5 mm | 4182 J | 417, 370, 130 | 4.64 kg | 8.25 kg | 12.5 mm | 106 s (5.6) | 1.71 GB |
+| `mass_double` (contact mass x 2) | 243,000 | 18.7 mm | 4184 J | 416, 376, 131 | 4.60 kg | 8.31 kg | 12.5 mm | 109 s (5.7) | 1.71 GB |
+
+Energy is the quasi-static pump estimate, not a measured consumption. Peak swing
+torque is 26 N m in every case. Setup takes 7.4 s and settling 3.4 s at the
+nominal setting.
+
+What the matrix shows:
+
+- Two settings. From nominal to finer, estimated energy changes by +0.5 %, peak
+  boom, stick and bucket torque by +1.8, +3.1 and +3.1 %, and peak lip error by
+  -6.0 %. All are inside the 10 % target.
+- Masses move more than loads. The finer setting delivers 0.71 kg more to the
+  spoil zone (+15.5 %, which is 6.3 % of the 11.34 kg required mass) and digs
+  0.79 kg more (+9.6 %).
+- Terrain volumes, as fractions of the 0.00709 m3 the hole requires, recomputed
+  from the saved particles with the current metric code: missing volume differs
+  by -0.5 % (-4.0 % by the supported surface alone; since Batch 5 the missing
+  volume is the larger of that and the spec's occupied-fraction sum), raised
+  ground outside the spoil zone by -3.4 %, the spoil pile by +0.6 %,
+  over-excavation by 0.0 % and the compaction reading by +3.3 % (-0.00082
+  against -0.00059 m3). All five are inside the 5 % target.
+- The final surfaces do not agree within the height tolerance. Per 20 mm cell,
+  the change of the surface differs between the settings by 16.1 mm on average
+  (absolute) inside the bottom footprint, 10.1 mm inside the top footprint and
+  2.2 mm in the spoil zone. The bottom height tolerance is 15 mm, so the spec's
+  target "bottom/surface differences below the task's physical height
+  tolerance" fails. Signed means are -2.2, -2.8 and +0.2 mm, because the steep
+  face at the end of the cut sits one or two cells apart and raised and lowered
+  cells cancel. Single cells differ by up to 55 mm inside the bottom footprint
+  and 100 mm on the heap beside it.
+- Worlds are isolated. World 0 gives identical numbers whether world 1 digs or
+  holds still. Two worlds against one differ by at most 0.2 % in loads and 1.4 %
+  in delivered mass, so a batch is not bit-identical to a single world. Two
+  worlds cost 1.6 times the wall time of one.
+- Floor distance. A floor 0.12 m lower changes peak stick and bucket torque by
+  -4.1 and -5.1 %, peak lip error by -3.6 %, estimated energy by -0.2 % and delivered mass
+  by +0.2 %. The 0.26 m bed stays.
+- Contact mass. Half and double the reference-pose contact mass change loads by
+  at most 1.0 % and delivered mass by at most 1.2 %.
+- Particles per cell. At 8 per cell peak stick and bucket torque read 32 and
+  26 % lower and dug mass 16 % lower, and the compaction reading is +0.00121 m3
+  (3.4 times its limit; column density 1644 to 1666 kg/m3), where both 27 per
+  cell settings read negative. 8 per cell is not usable for loads or terrain.
+
+`validate --check pilot` writes `results/earth_hole/pilot/pilot_validation.json`
+and `pilots.png`. It reads motion and physics numbers from each `summary.json`
+and recomputes the hole metrics from the saved final particles with the current
+metric code. A run must deliver more than 1 kg to the spoil zone to count as
+delivering soil. It exits 1: six of seven checks pass, and
+`hole_surface_within_height_tolerance_between_settings` fails at 16.1 mm against
+15 mm. Before the compaction correction below, the volume check failed on the
+compaction reading instead.
+
+#### The compaction reading
+
+The first definition compared the soil left in the excavation column, at the
+column's initial bulk density, with the space under the measured surface. It
+read 0.00038 to 0.00060 m3 for one scoop at the nominal setting and 0.00115 m3
+at the finer one, above the provisional limit of 0.00035 m3. It counted loose
+soil lying above the measured surface (the surface is the height where the
+column holds half the settled density) as if it were packed into the space
+below. In the bottom footprint, occupancy-grid cells 40 mm or more below both
+the initial and the final surface change density by -0.4 to -1.0 % in the
+nominal-setting cases, -0.03 % at the finer setting, +0.06 % at 8 per cell and
++0.87 % at `critical_fraction` 0.9.
+The soil model has no compressive yield (yield pressure 1e12 Pa).
+
+The metric now counts only soil at or below the measured surface, and reports
+the mass above it as `excavation_column_mass_above_surface_kg` (2.3 kg nominal,
+2.8 kg finer). It reads -0.00082 m3 at the nominal setting, -0.00059 m3 at the
+finer one and 0 in the world that holds still for 19 s (particles move 1.8e-7 m
+at the median). A negative reading is soil left looser than the settled bed.
+`test_loose_soil_above_the_measured_surface_is_not_read_as_compaction` checks
+that lifted loose soil is not compaction and that the same particles pressed
+into the bed are. The change was made in Batch 5, after these runs, and is
+applied to them by recomputing from their saved particles.
+
+#### Soil inside the bucket walls
+
+At 27 particles per cell on the 40 mm grid, particle centres reach the middle
+of the 25 mm bucket walls (12.5 mm, at t = 5.69 s), in the bottom plate during
+the cut. The wall monitor, sampled at every coupling step, gives the mass with
+centres inside a wall: at most 0.68 kg (t = 12.8 s, as the bucket opens over
+the spoil zone) and none from t = 13.52 s on. The mass deeper than a quarter
+wall (6.25 mm) peaks at 0.14 kg at t = 5.2 s, all in the bottom plate, and is
+0 from t = 5.88 s on. No particle crosses a wall. The finer setting reaches
+8.2 mm and 8 per cell 1.7 mm. This matches the Batch 2 observation that more
+particles per cell sit deeper in the walls. It is a contact-thickness error of
+up to half a wall, and it is why the walls stay 25 mm. An earlier version of
+this paragraph read 0.70 kg at t = 6 s from particle snapshots paired with body
+poses at the wrong times. Runs now save `particle_snapshot_times`.
+
+#### Dilation limit of the soil
+
+`critical_fraction` is the packing fraction below which the solver lets dilated
+soil compress without pressure. The preserved 3R study and every installed
+Newton MPM example use 0, so dilated soil keeps carrying load at any packing.
+The pilot ran with 0. Two more `scoop` runs at the nominal setting set it to
+0.7 and 0.9 (`--override '{"soil": {"critical_fraction": 0.9}}'`); `make_soil`
+now reads it from the soil block, default 0.
+
+| `critical_fraction` | Peak stick, bucket torque | Estimated energy | Spoil gain | Raised outside spoil (max height) | Over-excavation | Compaction reading | Soil above the surface in the column | Wall passage |
+|---|---|---|---|---|---|---|---|---|
+| 0 (pilot) | 374, 131 N m | 4181 J | 4.58 kg | 0.00622 m3 (0.080 m) | 0.00001 m3 | -0.00082 m3 | 2.32 kg | 0 kg |
+| 0.7 | 351, 126 N m (-6.1, -3.8 %) | 4185 J | 4.73 kg | 0.00398 m3 (0.054 m) | 0.00006 m3 | 0.00245 m3 | 0.40 kg | 0 kg |
+| 0.9 | 338, 121 N m (-9.6, -7.8 %) | 4179 J | 4.87 kg | 0.00216 m3 (0.045 m) | 0.00184 m3 (26 % of required) | 0.00512 m3 | 0.18 kg | 0.011 kg (0.24 % of peak cavity) |
+
+Over-excavation and compaction use the current metric code on the saved
+particles. All three are valid, feasible and settled. Loads and estimated
+energy move by under 10 %.
+The terrain does not. At 0 loosened soil stands in sparse, steep heaps and
+leaves a loose layer over the cut. At 0.9 that soil collapses, the heap
+beside the cut is a third as large, the cut reaches 26 % of the required volume
+below the target bottom, and the column reads 0.00512 m3 of compaction even
+under the corrected definition. I have not separated how much of that is soil
+compressed under the bucket and how much is the surface reconstruction. This is a bulk-response property of the soil,
+not a numerical setting, so it belongs to the Batch 6 presets. Everything else
+in this batch and in Batch 5 uses 0, the preserved value.
+
+#### Recording
+
+```bash
+.venv/bin/python -m newton_demo.earth_hole.cli replay --run results/earth_hole/pilot/nominal_40mm/scoop --viewer gl --record
+```
+
+Newton ViewerGL on software EGL (llvmpipe) replays the saved body poses and
+the particle snapshots (one every 13 coupling steps, 15.38 per simulated
+second, stored as 0.1 mm steps from the first snapshot). Drawing all 243,000
+spheres took over 8 s per frame, so the replay draws only the particles that
+can be seen. Each column two spacings wide is split wherever a vertical gap
+exceeds two spacings. Soil above a gap (in the bucket or falling) is always
+drawn. Ground particles are drawn when they lie at or above the tenth ground
+particle from the top of their own column and of the eight around it. That
+keeps 41,600 particles per frame on average. The first render culled with the
+top particle of each column, which hid loose soil at the bottom of the cut.
+The second rule counted the carried load as cover for the ground below it,
+which hid up to 22 columns of ground down to the tray floor during the swing.
+On all 293 saved frames the current rule leaves a ground column with nothing
+drawn in 3 frames (at most 5 columns, t = 4.68 to 5.72 s, under particles the
+bucket is pushing). Rendered again with this rule: 293 frames,
+all decoded from the MP4, 10 min 9 s on the CPU. In the saved frames the cut,
+the dump onto the spoil zone and the heap are visible, and the ground under the
+raised bucket is drawn during the swing and dump.
+
+#### Runtime and memory
+
+One world of 243,000 particles takes 5.2 s of wall time per simulated second
+and 1.71 GB of GPU pool. A 19 s cycle is 99 s. The finer setting costs 3.8 times
+that (19.8 s per simulated second, 3.57 GB). A six-cycle episode at the nominal
+setting is about 10 minutes, and at the finer setting about 38 minutes.
+
+The pool includes the particle snapshot buffer for the recording, sized for the
+24 s longest cycle and kept for world 0 only: 1.08 GB of the 1.71 GB nominal
+and 2.40 GB of the 3.57 GB finer. Simulation alone takes 0.63 GB for one world
+at the nominal setting, and a second world adds 0.34 GB (2.05 GB in total).
+Experiment matrices are sized from the simulation memory and turn snapshots off
+where no recording is needed.
+
+#### Decisions
+
+- The nominal setting (40 mm, 27 per cell, 5 ms, 50 iterations) is the working
+  setting for Batch 5. The finer setting is the comparison reference.
+- `critical_fraction` stays 0, the preserved value. Its effect on the terrain
+  is a Batch 6 soil-preset question.
+- A too-short deadline in soil was not produced. Shortening the phases by 30 %
+  or more makes `motion.build` reject the reference on joint and cylinder speed
+  before any soil is touched. The rule that a missed deadline fails even when
+  the dwell recovers is the same `cycle_metrics` code for air and soil and is
+  covered by `test_missed_deadline_is_reported_even_when_the_dwell_recovers`.
+- "A single small task passes at two tested settings" is read as: one valid,
+  feasible scoop that delivers more than 1 kg to the spoil zone at both
+  settings. That holds. `task_success` is false at both settings, as it must be
+  for one scoop of a multi-cycle hole. The numerical question is not closed:
+  delivered mass differs by 15.5 % and the final surface by 16.1 mm against a
+  15 mm tolerance, so `validate --check pilot` fails. The numerical freeze is
+  Batch 6.
+
+#### Unresolved
+
+- The final surface inside the bottom footprint differs between settings by
+  16.1 mm on average, above the 15 mm height tolerance. Open for the numerical
+  freeze (Batch 6).
+- Delivered mass differs by 15.5 % between settings for the same reference. Two
+  settings do not show convergence.
+- One site, one soil, one particle sampling per setting.
+- Loose soil above the measured surface counts in no limit. Inside the required
+  region that is 0.72 kg at the nominal setting and 0.77 kg at the finer one.
+  The missing volume comes from the supported surface, not from the spec's sum
+  of occupied fraction over the required region: 0.00133 against 0.00140 m3 at
+  the nominal setting and 0.00105 against 0.00137 m3 at the finer one. A hole
+  refilled with loose soil could therefore read as dug. Fixed in Batch 5: the
+  missing volume is now the larger of the two readings.
+- With `critical_fraction` 0.9 the excavation column reads 0.00512 m3 of
+  compaction after one scoop under the corrected definition. Not yet explained.
+- 45 % of the dug soil ends on other ground. The 25 mm plate front is part of
+  the cause. A thinner plate would be a bucket redesign and would need the
+  Batch 2 contact qualification again, so it is not done here.
+
+#### Tests
+
+`tests/test_earth_hole_episode.py` adds a GPU test that runs the `scoop` cycle
+at 8 particles per cell and checks: valid and feasible, every phase deadline
+met, no wall passage and nothing below the floor, a settled bed, more than 1 kg
+gained by the spoil zone and more than 0.5 kg of required-region soil delivered
+there, excavation loss at least the spoil gain, nothing left in the bucket or
+escaped, a closed ledger, an unchanged particle count, the last saved snapshot
+equal to the final particles within 0.1 mm, snapshot times equal to the body
+times they were taken at, and no snapshot-to-snapshot jump over 0.3 m. After
+the review fixes it passed in 84 s (`pytest tests/test_earth_hole_episode.py -k gpu`).
+`test_replay_draws_a_carried_load_and_the_ground_under_it` checks the culling
+on a lattice bed with a load held 0.2 m above it. The CPU tests of the hole
+study give 26 passed, 4 deselected (92 s).
+
+### Batch 5: multi-cycle heuristic episodes (implemented and reviewed; acceptance not met, no episode passes)
+
+#### What was built
+
+- `heuristic.py` picks each stroke from the measured terrain. It removes soil in
+  the far end of the hole first. It reads the hole's remaining soil as the
+  metric does: solid ground above the bottom plus loose soil (occupied
+  thickness). The stroke is the common template of `dig.py`: approach, level
+  run, curl, swing, dump and return. Runs are 0.06 to 0.26 m long and the lip
+  goes at most 7.5 cm below the mean surface of the run, never lower than 4 cm
+  above the bottom.
+- `simulate --method heuristic` runs up to 8 cycles in one persistent episode,
+  with no soil reset. It stops when the hole passes, when no stroke is left or
+  when a cycle fails. The machine then parks for a further 1 s and the hole is
+  measured again.
+- Metric corrections (`metrics.py`), each tested on synthetic scenes:
+  - The missing volume is the larger of two readings: the supported surface,
+    and the occupied fraction of resting particles in the required region. A
+    hole refilled with loose soil no longer reads as dug
+    (`test_loose_soil_left_in_the_hole_counts_as_missing`).
+  - Soil from the required region left in the allowed ring around the hole
+    counts as soil outside the spoil zone, by origin.
+  - Raised ground is limited on protected ground only (outside the allowed
+    region A), as the spec says. Inside A side slopes may form.
+  - After review: a net loss of other ground no longer offsets soil left in
+    the ring.
+- `validate --check strokes` tabulates 18 single-stroke pilots;
+  `validate --check episodes` re-measures every saved cycle and final state of
+  the heuristic episodes with the current metric code.
+
+```bash
+.venv/bin/python -m newton_demo.earth_hole.cli validate --check strokes --output results/earth_hole/pilot
+.venv/bin/python -m newton_demo.earth_hole.cli simulate --method heuristic --config configs/earth_hole/pilot.json --output results/earth_hole/pilot/heuristic_fourth
+.venv/bin/python -m newton_demo.earth_hole.cli simulate --method heuristic --config configs/earth_hole/pilot_offaxis.json --output results/earth_hole/pilot/heuristic_offaxis
+.venv/bin/python -m newton_demo.earth_hole.cli validate --check episodes --output results/earth_hole/pilot
+```
+
+#### Stroke pilots
+
+All 18 single strokes were valid and feasible (`strokes.json`, `strokes.png`).
+The template choices come from them:
+
+| Stroke | Most in the bucket | Spoil gain | Soil of C left in the ring | Net gain of other ground | Missing |
+| --- | --- | --- | --- | --- | --- |
+| 0.16 m level run, 6 cm deep (first template) | 4.93 kg | 3.73 kg | 3.68 kg | -0.05 kg | 76 % |
+| 0.28 m level run, 6 cm deep | 7.91 kg | 7.16 kg | 4.98 kg | +1.91 kg | 25 % |
+| 0.24 m level run, 6 cm deep | 7.67 kg | 6.84 kg | 4.95 kg | +0.54 kg | 25 % |
+| 0.24 m run, 40 deg exit ramp | 8.72 kg | 7.91 kg | 4.90 kg | +3.29 kg | 23 % |
+| 0.28 m run, 40 deg exit ramp | 9.17 kg | 8.30 kg | 4.88 kg | +4.18 kg | 22 % |
+
+Long level runs fill the bucket. Exit ramps carry about 1 kg more but push 2 to
+4 kg onto ground outside A, so the template keeps the level run. Every stroke
+leaves 3.7 to 6.8 kg of the required region's soil in the ring: the bucket
+pushes soil ahead of its 25 mm plate. Estimated energy is 4.2 to 5.0 kJ per
+stroke.
+
+#### Episodes
+
+Every final state and every cycle measured again with the current metric code
+(`episodes.json`, `episodes.png`). All three round-hole episodes ran 8 cycles,
+every cycle valid and feasible, and settled in the final dwell.
+
+| Episode | Missing | Over-excavation | Spoil gain | Outside the spoil zone (limit 1.13 kg) | Of which C in the ring | Bottom coverage (needs 0.9) | Mean bottom error | Estimated energy | Cycle wall time |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| second: runs 0.09 to 0.16 m | 15.9 % | 11.1 % | 10.99 kg | 10.69 kg | 3.97 kg | 0.64 | -7.0 mm | 36.4 kJ | 778 s |
+| third: long runs, ring clean-up from cycle 5 | 13.0 % | 9.0 % | 12.56 kg | 8.49 kg | 3.34 kg | 0.59 | -7.6 mm | 35.9 kJ | 799 s |
+| fourth: long runs, far end first, loose soil read as work | 8.8 % | 20.5 % | 16.45 kg | 8.30 kg | 2.58 kg | 0.77 | -10.5 mm | 36.5 kJ | 759 s |
+| off-axis ellipse, same heuristic | 8.9 % | 23.6 % | 18.34 kg | 7.31 kg (limit 1.15) | 2.24 kg | 0.75 | -8.8 mm | 36.4 kJ | 747 s |
+
+The off-axis ellipse (0.38 by 0.24 m, turned 0.6 rad, centred 0.158 rad off
+the machine's centre line; required 0.00717 m3) behaves like the round hole:
+missing 8.9 %, over-excavation rising from 12 % after the first cycle to 24 %.
+The fourth episode meets the missing-volume tolerance (10 %) but fails
+over-excavation, soil outside the spoil zone, raised protected ground and
+bottom coverage. Its over-excavation rises every cycle after the second (9 %
+to 20 %): once the required region is nearly empty the heuristic keeps cutting
+the cells that are still above the bottom tolerance, and the level runs lower
+ground outside A. Required volume is 0.00709 m3 (11.34 kg). The fourth episode
+delivered 16.45 kg to the spoil zone, more than the required mass, because the
+bucket also carries ring and side soil. The ring clean-up of the third episode
+was dropped: its strokes delivered about 0 kg and pushed 0.8 kg per stroke onto
+protected ground.
+
+Runtime: 87 to 104 s of wall time per 19 s cycle, 1.71 GB GPU pool with the
+recording buffer, 4.7 s setup. Another project's processes used the GPU and
+CPU during these runs.
+
+#### Decisions
+
+- The heuristic of the fourth episode is the frozen baseline from here on
+  (`heuristic.py`, `planning.heuristic_policy`). It gets no extra cycles and no
+  resets.
+- The tolerances stay as declared in Batch 1. No method has been optimized
+  yet, so nothing was tuned on optimized results.
+
+#### Unresolved
+
+- No episode passes. The acceptance of this batch, a multi-cycle task passing
+  every constraint, is not met. The binding limit is soil outside the spoil
+  zone: 8.3 to 10.7 kg against 1.13 kg (10 % of the required mass). Part of it
+  is soil from C left in the ring (2.6 to 4.0 kg), which the template never
+  recovers; the rest is soil pushed onto other ground. In the third episode
+  that soil lay mostly to the sides, at swing angles of 20 to 27 degrees. The other difficult limits are bottom
+  coverage (0.59 to 0.77 against 0.9) and, for the fourth episode,
+  over-excavation. This is recorded as the baseline's failure, not hidden by a
+  wider tolerance.
+- Missing-volume bias: a perfectly dug synthetic hole reads 0.86 % of the
+  required volume as missing with the bottom on a metric cell boundary. The
+  reviewer estimates about 4 % with the bottom mid-cell, as in the settled bed.
+  Conservative; not corrected.
+
+#### Review
+
+Round 1, a fresh Claude sub-agent, with Batch 6
+(`results/earth_hole/reviews/batch05_06_round1.md`). Blocking for this batch:
+none in the heuristic or metrics. The non-blocking metric point (net loss of
+other ground offsetting ring soil) and two wording errors were fixed.
+
+#### Tests
+
+`tests/test_earth_hole_dig.py` checks that the heuristic digs the far end
+first, then the near end, reads loose soil as work, and returns nothing for a
+heap across the edge of A. `tests/test_earth_hole_target.py` adds the loose-soil
+and ring-soil cases. CPU: 12 passed, 1 deselected (target and dig).
+
+### Batch 6: soil presets and numerical freeze (implemented and reviewed; several declared targets not met, claims narrowed)
+
+#### Material mapping
+
+The installed implicit MPM soil (Newton 1.8.0, `YieldParamVec` in
+`implicit_mpm/rheology_solver_kernels.py`) bounds the deviatoric stress by
+`yield_stress + friction * p` on a Drucker-Prager-type cone. `friction` is that
+cone's slope, not tan(phi) of a Mohr-Coulomb angle. The nominal soil is
+rigid-plastic (Young's modulus 1e15 Pa, yield pressure 1e12 Pa) and
+cohesionless (`yield_stress` 0). The presets change only `friction`: low 0.45,
+medium 0.68 (every earlier batch), high 0.9. Cohesion is supported by the
+solver but not used and not verified here. These are idealized granular
+presets, not calibrated sand or clay.
+
+#### Soil benchmarks
+
+```bash
+.venv/bin/python -m newton_demo.earth_hole.cli sweep --check soils --config configs/earth_hole/single_cycle.json --output results/earth_hole/soils
+.venv/bin/python -m newton_demo.earth_hole.cli validate --check soils --output results/earth_hole/soils
+```
+
+Soil-only scenes with one prescribed plate, at the nominal and refined
+settings (601 s for both):
+
+| Preset | Slump flank angle (nominal / refined) | Steady drag at 50 mm | Press force at 40 mm | Column density under the press |
+| --- | --- | --- | --- | --- |
+| low, 0.45 | 7.6 / 9.5 deg | 47.8 / 45.9 N | 154 / 214 N | 1.008 / 1.022 |
+| medium, 0.68 | 13.3 / 18.7 deg | 135.5 / 123.5 N | 329 / 308 N | 0.974 / 1.032 |
+| high, 0.9 | 24.0 / 24.0 deg | 198.1 / 179.6 N | 764 / 1028 N | 1.052 / 1.035 |
+
+- The three presets order by friction in flank angle, drag and press force at
+  both settings.
+- Drag agrees within 9.3 % between settings. Press force differs by up to 39 %
+  (low) and 35 % (high), above the 10 % target.
+- The column density ratio under the press, 0.974 to 1.052, fails the 1.02 "no
+  compression" check. The column holds about 600 particles at the nominal
+  spacing, so counting alone gives about 4 % noise. The check cannot resolve
+  2 %; compression under the press is neither shown nor excluded.
+- Drag is 4 to 8 times Rankine's passive force with tan(phi) set to the cone
+  slope. That mapping is nominal and the measured flank angles are well below
+  arctan of the slope, so the ratio only shows scale.
+- The first run of this sweep reported minus the collider impulse, so press
+  forces came out negative. It is kept in `results/earth_hole/soils_sign_error_run`.
+  The current code uses the impulse on the plate, as the coupled step and
+  Newton's two-way coupling example do; the rerun's press forces are positive
+  and rise with depth.
+
+#### Numerical sweep
+
+```bash
+.venv/bin/python -m newton_demo.earth_hole.cli sweep --check numerics --output results/earth_hole/numerics
+.venv/bin/python -m newton_demo.earth_hole.cli validate --check numerics --output results/earth_hole/numerics
+```
+
+One frozen stroke (`configs/earth_hole/numerics.json`: the heuristic's first
+stroke from the settled nominal bed, then swing, dump and return), one factor
+changed per case, each case in its own process, one world, graphs on. The
+sweep took 2,543 s. Differences from the nominal case (40 mm grid, 27 per cell,
+5 ms coupling, 50 iterations):
+
+| Case | Energy | Peak stick torque | Peak bucket torque | Spoil gain (% of required mass) | Missing (% of required volume) | Raised ground (% of required volume) | Bottom surface, signed / mean abs. |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| coupling 2.5 ms | +0.7 % | +11.5 % | +8.9 % | +1.5 | -3.1 | +4.8 | -2.2 / 13.3 mm |
+| 100 MPM iterations | +0.1 % | +3.4 % | +3.3 % | +0.8 | -1.8 | +2.1 | +1.1 / 15.3 mm |
+| 30 mm grid, 27 per cell | -0.6 % | -8.8 % | +1.5 % | -4.4 | +1.4 | +8.0 | -6.5 / 21.5 mm |
+| 40 mm grid, 64 per cell | +1.3 % | -6.4 % | +5.4 % | +17.7 | -3.0 | -20.7 | -8.0 / 18.7 mm |
+| sampling seed 1 | +0.1 % | -1.7 % | -0.4 % | +1.0 | -1.3 | +0.3 | -0.5 / 13.1 mm |
+| sampling seed 2 | -0.1 % | -2.6 % | -1.0 % | +0.2 | -0.7 | -0.5 | +2.6 / 14.5 mm |
+| graphs off | 0 | 0 | 0 | 0 | 0 | 0 | 0 / 0 mm |
+| floor 0.12 m lower | 0.0 % | -7.6 % | -7.3 % | +2.8 | -0.5 | -3.5 | +1.5 / 14.7 mm |
+| refined: 30 mm, 2.5 ms, 100 it. | 0.0 % | +8.7 % | +12.6 % | -4.1 | -1.7 | +10.1 | -10.6 / 23.3 mm |
+| third: 25 mm, 2.5 ms, 100 it. | +0.2 % | +5.2 % | +14.4 % | -0.9 | +3.4 | +6.2 | -6.5 / 25.0 mm |
+
+Every case was valid and feasible except the 64-per-cell case. That case
+failed the wall-passage limit: 0.099 kg crossed a closed wall, 1.35 % of the
+peak cavity mass against the declared 1 %. It also carried 7.33 kg at peak
+against 5.98 kg nominal. The refined and third settings also halve the rigid
+step (0.000625 s). The 30 mm grid case changes the particle cloud with the grid
+(10 mm spacing); it shares that cloud with the 64-per-cell case, so the pair
+separates the grid from the particle count.
+
+What this shows:
+
+- CUDA graphs change nothing: every number is bit-identical with graphs off.
+- Estimated energy agrees within 1.3 % everywhere. Missing volume agrees within
+  3.4 % of the required volume and over-excavation within 2.6 %. These pass the
+  5 % and 10 % targets for every factor.
+- Peak stick and bucket torque move by up to 14.4 %, with the coupling step
+  and the grid. That exceeds the 10 % target.
+- Raised ground outside the spoil zone moves by up to 10 % of the required
+  volume at the refined setting and 21 % at 64 per cell. The spoil pile volume
+  moves by up to 11 %. Both exceed the 5 % target.
+- The mean absolute difference of the final surface over the bottom footprint
+  is 13.1 to 14.5 mm between particle samplings at the same setting. That is
+  about one particle spacing (13.3 mm), and it is the floor of this statistic.
+  The refined and third settings reach 23 and 25 mm. The signed mean
+  difference, the bottom's level, stays within 10.6 mm. The declared check uses
+  the mean absolute difference against the 15 mm tolerance. Resampling (seeds 1
+  and 2), the 2.5 ms coupling step and the deeper bed pass it with only 0.3 to
+  1.9 mm to spare; 100 iterations, the 30 mm grid, 64 particles per cell and the
+  refined and third settings fail it. The tolerance sits just above the
+  resampling floor.
+- Particles per cell matter for carrying: 64 per cell carried 22 % more at
+  peak and delivered 17.7 % of the required mass more than 27 per cell.
+- Re-measuring the nominal case on a 10 mm evaluation grid moves the missing
+  volume by -9.7 % of the required volume and the compaction reading by +16.7 %.
+  The evaluation grid is a larger source of error in those two readings than any
+  simulation factor.
+
+`validate --check numerics` fails: loads, volumes, surface and the evaluation
+grid exceed their targets for at least one factor, and the 64-per-cell case is
+invalid.
+
+#### Decisions (numerical freeze, before any optimization)
+
+- Working setting: 40 mm grid, 27 particles per cell, 5 ms coupling, 50 MPM
+  iterations, graphs on. Reference setting: 30 mm grid, 2.5 ms, 100 iterations
+  (`refined_30mm`). Third setting: 25 mm grid with the same steps.
+- Physical tolerances stay as declared in Batch 1 (missing and over-excavation
+  10 % of the required volume, bottom height 15 mm, coverage 0.9, soil outside
+  the spoil zone 10 % of the required mass, compaction 5 %). They are not
+  widened to absorb numerical differences.
+- Claims are narrowed to what the settings resolve. Missing volume (within
+  3.4 % of required), over-excavation (2.6 %) and estimated energy (1.3 %) are
+  resolved at the 5 % and 10 % targets. Peak stick and bucket torque (up to
+  14 %), raised ground (up to 10 % of required volume), spoil pile volume
+  (11 %), delivered mass between particle counts (up to 18 % of the required
+  mass) and the per-cell bottom surface (23 to 25 mm against a 13 to 14.5 mm
+  resampling floor) are not. A method difference smaller than those is not
+  reported as a difference.
+- The evaluation grid stays at 20 mm. On a 10 mm grid the missing volume reads
+  9.7 % of the required volume lower: the metric's own uncertainty is as large
+  as the missing-volume tolerance. Methods are compared on the same grid, so a
+  shared offset does not change a paired difference, but a pass or fail near
+  the tolerance is not resolved.
+- Core scope: medium-friction soil, round and off-axis elliptical holes. The
+  low- and high-friction presets have soil benchmarks but no qualified
+  multi-cycle path, so they are not in the comparison.
+
+#### Unresolved
+
+- Peak stick and bucket torque, raised ground, spoil pile volume, carried mass
+  between particle counts and the per-cell bottom surface exceed their targets
+  between settings (see the table). Two or three agreeing settings would bound
+  sensitivity; these do not agree, and nothing here shows convergence.
+- The sweep does not separate the rigid step, rigid iterations, a 1.25 ms
+  coupling step or 200 MPM iterations, which the spec lists.
+- Press force differs by up to 39 % between settings.
+- Compaction moves by 5.9 % (30 mm grid) and 6.3 % (refined) of the required
+  volume against the 5 % target, and by 16.7 % on the 10 mm evaluation grid.
+- Only the medium preset has a qualified multi-cycle path.
+
+#### Review
+
+Round 1 with Batch 5 (`results/earth_hole/reviews/batch05_06_round1.md`). The
+press-force blocker came from the stale first run; the rerun with the current
+code is the answer. The friction labels were fixed (cone slope, nominal Rankine
+mapping).
+
+#### Tests
+
+`tests/test_earth_hole_numerics.py`: the soil check's ordering and compression
+rules, the one-factor merge of cases, and the surface difference. 3 passed.
+
+### Batch 7: save, restore and branch the episode (implemented, validated; review round 1 blockers fixed)
+
+New files: `src/newton_demo/earth_hole/{branching,continuation}.py`,
+`tests/test_earth_hole_continuation.py`. `cli.py` gained `sweep --check continuation`
+and `validate --check continuation`.
+
+- `save` clones every array the episode owns: rigid states, controller, MuJoCo-Warp
+  data, the coupling wrench, soil particles and the MPM solver's warm starts. `load`
+  copies them back. A snapshot of a two-world episode is 358 MB; save takes 0.02 s
+  and load 0.005 s with the device synchronized.
+- `branch` copies one world's execution state to the other worlds. It copies only an
+  allowlist of per-world arrays, then calls the solver's own
+  `SolverImplicitMPM.reset` for the target worlds, which clears their warm starts.
+  Model constants, gains and the MuJoCo index maps are never copied. Inside the
+  soil state the per-world shape rule does copy a few solver index arrays whose
+  length equals the particle or world count (quadrature cell indices, partition
+  node indices, collider ids, the grid's per-world offsets). Newton rebuilds all
+  of them at the start of every step before reading them, so copying them has no
+  effect with the current solver settings; a setting that kept the grid geometry
+  across steps would break this. `check_branch` snapshots
+  every array outside the allowlist, branches, and reports what changed; only the
+  warm-start fields the solver resets may change. Branching took 0.17 s at two worlds
+  and 0.33 s at four.
+- Arrays that do not own their memory (views into the solver's pooled per-step
+  temporaries) are not saved. Cloning one of them crashed the first GPU test with a
+  segmentation fault; that log is kept as
+  `results/earth_hole/continuation/gpu_test_segfault_before_fix.log`.
+
+Commands:
+
+```bash
+.venv/bin/python -m pytest -q tests/test_earth_hole_continuation.py -k gpu
+.venv/bin/python -m newton_demo.earth_hole.cli sweep --check continuation --output results/earth_hole/continuation
+.venv/bin/python -m newton_demo.earth_hole.cli validate --check continuation --output results/earth_hole/continuation
+```
+
+The GPU test passed (1 test, 144 s). The sweep ran three cases in 2,821 s and
+`validate --check continuation` passes all seven checks:
+
+| Check | Result |
+| --- | --- |
+| restore bit-identical, CUDA graphs on | yes (2 worlds) |
+| restore bit-identical, graphs off | yes (2 worlds) |
+| world 0 unchanged when world 1 runs a different reference | yes |
+| branch copies world 0's particles exactly | yes (2 and 4 worlds) |
+| world 0's next cycle bit-identical after a branch | yes (2 and 4 worlds) |
+| branch changes nothing outside execution state except the solver's warm starts | yes (2 and 4 worlds) |
+| branched worlds within the declared targets after one cycle | yes |
+
+Branched worlds against world 0 after the next cycle (5 comparisons over the three
+cases): estimated energy within 0.1 %, peak stick torque within 5.3 %, peak bucket
+torque within 1.7 %, mass movements within 1.2 % of the required mass, missing and
+over-excavated volume within 0.6 % of the required volume, and the bottom surface
+within 4.5 to 5.5 mm per cell on average. Validity and failure reasons matched in
+every comparison.
+
+A world that ran the same three cycles without branching drifted further from world
+0: 7.9 % in peak stick torque, 5.1 % of the required volume in missing volume, and a
+different set of failure reasons. Worlds are independent but not bit-identical when
+given identical inputs, and the drift grows with cycles. A difference between two
+plans evaluated in different worlds is therefore only meaningful above about 1 % of
+the required volume after one cycle, and more after several.
+
+Cycle wall time: 137 to 155 s at two worlds with graphs, 358 to 365 s without
+graphs, 203 to 207 s at four worlds.
+
+#### Review
+
+Round 1 (`results/earth_hole/reviews/batch07_08_round1.md`): the first `branch`
+copied every array, including gains and index maps; it was rewritten with the
+allowlist and `check_branch`. The continuation experiment now records
+`check_branch` and validation requires it to pass.
+
+#### Unresolved
+
+- Branched arrays that cannot be split by world (MuJoCo-Warp contact buffers, the
+  grid velocity field) are not copied. They are rebuilt each step; the agreement
+  above is the evidence that this is enough, not a proof.
+
+### Batch 8: direct Newton CEM over open-loop plans (implemented, validated and reviewed)
+
+New: `planning.py` (`Planner`, `cem_open`, `compare`, `merit`, the plate-intrusion
+screen in `heuristic_policy`), `configs/earth_hole/search_pilot.json`,
+`tests/test_earth_hole_planning.py`, `compare` in `cli.py`.
+
+- The planner settles one bed, saves it, and evaluates up to `world_count` plans
+  per batch: restore, branch world 0 to every world, run the plans. A plan is a
+  list of dig actions (yaw, run end, run length, lip height); the transfer, dump
+  and return phases are the fixed ones of the heuristic. Durations are fixed.
+- Merit (lower is better): remaining required volume plus over-excavated volume
+  as fractions of the required volume, plus soil outside the spoil zone as a
+  fraction of the required mass, plus 0.05 times the estimated energy over 5 kJ
+  per cycle. A plan that does not complete every cycle feasibly gets a fixed
+  penalty and cannot be selected.
+- CEM: 6 candidates per generation, 3 generations, 2 elites, minimum standard
+  deviation 0.05 of the unit box. The first candidate is the box centre. Plans
+  that fail the analytic screens are resampled and counted.
+- The selected plan is executed again in world 0 from the saved bed. Every
+  Newton cycle, including the heuristic, the candidates and the execution, is
+  charged in the ledger.
+
+Commands (scene seeds 42 and 1, optimizer seed 0, one process each):
+
+```bash
+.venv/bin/python -m pytest -q tests/test_earth_hole_planning.py -k gpu
+for scene in 42 1; do
+  .venv/bin/python -m newton_demo.earth_hole.cli compare --methods heuristic,cem_open --config configs/earth_hole/search_pilot.json \
+    --seed 0 --override "{\"simulation\": {\"seed\": $scene}}" --output results/earth_hole/search/seed_$scene
+done
+```
+
+The GPU planning test passed (247 s): candidates start from one bed, a rerun of
+the centre plan is identical, world 0 executes exactly, and a commit lowers the
+missing volume.
+
+Two-cycle results, from the settled bed (`comparison.json` in each folder):
+
+| Scene | Plan | Merit | Missing (% of required) | Over (% of required) | Outside spoil zone (kg) | Spoil gain (kg) | Estimated energy (kJ) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 42 | heuristic | 0.990 | 22.7 | 9.5 | 7.03 | 9.19 | 9.71 |
+| 42 | CEM selected | 1.028 | 56.5 | 2.6 | 4.43 | 4.54 | 9.23 |
+| 42 | CEM executed in world 0 | 1.032 | 55.1 | 2.5 | 4.65 | 4.54 | 9.24 |
+| 1 | heuristic | 0.978 | 22.2 | 8.5 | 7.06 | 9.13 | 9.67 |
+| 1 | CEM selected | 1.013 | 54.1 | 2.6 | 4.54 | 4.66 | 9.23 |
+| 1 | CEM executed in world 0 | 1.024 | 56.3 | 2.5 | 4.43 | 4.60 | 9.21 |
+
+- The heuristic has the lower merit on both scenes. CEM's best plan removes
+  about half as much soil, over-excavates less and puts 2.4 to 2.6 kg less
+  outside the spoil zone. Both still leave 4.4 to 7.1 kg outside the zone after
+  two cycles, against the 1.13 kg limit for the whole task.
+- CEM did not improve after its first generation on either scene: the best plan
+  is the fifth random sample of generation 0, the same sample on both scenes
+  because the optimizer seed is shared. 18 candidates in a 10-dimensional box
+  are too few to say more than that the heuristic is not easy to beat.
+- Execution in world 0 reproduced the selected plan within 2.1 % of the required
+  volume in missing volume, 0.22 kg outside the zone and 0.011 in merit. The
+  Batch 7 cross-world variability after two to three cycles is of the same size,
+  so this is within qualified variability.
+- Budgets reconcile: 10 batch cycles per scene (heuristic 2, CEM 3 x 2,
+  execution 2) at 6 worlds is 60 world-cycles and 1,140 simulated
+  world-seconds; 18 candidates; no analytic rejections. Batch cycles took
+  2,536 to 2,546 s (about 255 s per cycle at 6 worlds), end to end 2,610 to
+  2,623 s, GPU pool high-water 3.0 GB, snapshot 1.07 GB.
+
+#### Review
+
+Round 1 (`results/earth_hole/reviews/batch07_08_round1.md`): the row count for
+padded worlds and the sign of plan against execution were fixed; round 2
+(`batch05_08_round2.md`) confirmed both.
+
+#### Unresolved
+
+- Two scenes and one optimizer seed. The comparison says nothing about CEM with
+  a larger budget.
+- The soil momentum check sums all worlds of a batch (see the physics document).
+
+### Batch 9: transition data and the learned cycle model (implemented and validated; acceptance partly met)
+
+New: `surrogate.py` (`train`, `fit_ensemble`, `check`), `planning.collect`,
+`configs/earth_hole/dataset_pilot.json`, `tests/test_earth_hole_surrogate.py`,
+`collect`, `train` and `validate --check surrogate` in `cli.py`.
+
+- A transition is one world and one cycle of an evolving episode: the soil mass
+  map before the cycle (thickness at bulk density on the 20 mm metric grid,
+  pooled to 60 mm cells), the dig action with its entry height, the map after
+  the cycle and eight labels (estimated pump energy, three peak joint torques,
+  spoil gain, and the changes in remaining, over-excavated and misplaced
+  material). Held cycles (the analytic screens rejected the stroke) are counted
+  and left out.
+- Collection restores one settled bed per scene, branches it to 16 worlds and
+  lets every world dig 8 cycles, the episode budget. Half the worlds follow the
+  heuristic with 0.15 unit-box noise on every action, half take uniform random
+  actions. Scenes 101, 102 and 103, one run each.
+- The model is three MLPs (two hidden layers of 256, SiLU) fitted on bootstrap
+  samples of the training trajectories, early-stopped on validation
+  trajectories. Splits group whole trajectories (scene, run, world).
+
+Commands:
+
+```bash
+for scene in 101 102 103; do
+  .venv/bin/python -m newton_demo.earth_hole.cli collect --config configs/earth_hole/dataset_pilot.json --runs 1 --seed $scene \
+    --output results/earth_hole/dataset/scene_$scene --override "{\"simulation\": {\"seed\": $scene}}"
+done
+.venv/bin/python -m newton_demo.earth_hole.cli train --seed 7 --output results/earth_hole/surrogate/pilot \
+  --dataset results/earth_hole/dataset/scene_101/transitions.npz --dataset results/earth_hole/dataset/scene_102/transitions.npz \
+  --dataset results/earth_hole/dataset/scene_103/transitions.npz
+.venv/bin/python -m newton_demo.earth_hole.cli validate --check surrogate --output results/earth_hole/surrogate/pilot
+```
+
+Collection cost: 5,429, 5,207 and 5,235 s per scene (15,871 s of GPU time for
+the dataset), 128 transitions and 2,432 simulated world-seconds each, GPU pool
+high-water 7.87 GB, snapshot 2.86 GB. Training took 82 s on 4 CPU threads.
+
+Data: 384 transitions, 28 held (9, 11 and 8 per scene), 356 usable. No cycle
+had invalid physics, and every usable transition completed feasibly. The
+feasibility head therefore saw no negative example, and its false-feasible
+rate cannot be measured: it predicts every test transition feasible.
+Every stroke that ran completed feasibly; the 28 rejected strokes were
+stopped by the analytic screens before running. Splits: 34 training, 7
+validation and 7 test trajectories (254, 50 and 52 transitions).
+
+Held-out test trajectories (`training.json`, `surrogate.png`):
+
+| Quantity | Model | Baseline |
+| --- | --- | --- |
+| Mass-map change, mean absolute error per 60 mm cell | 2.0 mm | 3.3 mm (no change) |
+| Same, cells where soil moved more than 5 mm | 8.2 mm | |
+| Remaining-material change | 0.25 of baseline | training mean |
+| Over-excavation change | 0.59 of baseline | training mean |
+| Other labels | 0.31 to 0.34 of baseline | training mean |
+| Mass balance per cycle | 0.05 kg mean absolute error | |
+| Gradient check (autograd against central differences) | 6e-11 relative | passes below 1e-4 |
+
+Rolling the model on its own maps over 8 held-out cycles (5 test
+trajectories), the map error passes the one-cycle no-change error (3.3 mm)
+after 2 to 3 cycles and ends at 3.4 to 5.0 mm. The MPC horizon of two cycles
+is at the edge of that range. Two of the three members stopped within 33
+epochs of the 3,000-epoch cap, so longer training may still help.
+
+Batch 9 checks (`validate --check surrogate`, `checks.json`,
+`surrogate_checks.png`; 222 s on 4 CPU threads, eight refits, each with seed
+7 and the same 3,000-epoch cap). All four declared checks pass: the splits are
+disjoint and complete, the test field beats no change, and with each bed held
+out in turn the refitted model beats no change on the field and the training
+mean on the remaining-volume change.
+
+- Calibration. The spread is the members' sample standard deviation times
+  sqrt((M+1)/M), so a calibrated ensemble reads an RMS error over RMS spread
+  of 1, with 58 % of rows within one spread and 82 % within two (Student t,
+  2 degrees of freedom). For the remaining-volume change the ensemble is close
+  to calibrated: ratio 1.03 on validation and 1.17 on test, 54 and 46 % within
+  one spread, 76 and 73 % within two. For map cells whose predicted change
+  exceeds 5 mm the spread is too small: ratio 1.61 and 1.56, 38 % within one
+  spread and 65 % within two. With three members each row's spread is itself
+  noisy.
+- Error by digging history: at cycle 0 the model's one-cycle map error is
+  1.8 mm against 7.5 mm for no change. The no-change error falls as the hole
+  deepens and later cycles move less soil; from cycle 4 on the model is level
+  with no change (1.6 to 1.8 mm against 1.9 to 2.0 mm), and at cycle 7 it is
+  worse (1.4 against 1.3 mm, 6 rows). The model adds least where the MPC
+  episodes spend most of their decisions.
+- Learning curve (validation): 3.0, 2.4 and 2.1 mm with 25, 50 and 100 % of
+  the training trajectories (57, 126 and 254 transitions). The error is still
+  falling, so more data would likely help.
+- Leave one bed out. A refit without bed b trains on 164 to 177 rows, so each
+  gets a size-matched control: a refit on as many rows of whole training
+  trajectories drawn from every bed (164 to 179 rows), with the same
+  validation rows and seed. On bed b's test rows the never-seen model scores
+  2.20, 2.71 and 2.04 mm, the size-matched control 2.49, 2.54 and 2.48 mm, the
+  main model (254 rows) 1.97, 2.13 and 1.99 mm, and no change 3.35, 3.81 and
+  2.84 mm. A never-seen bed costs -0.44 to +0.17 mm against the same amount
+  of data. That comes from one refit per model on 24, 13 and 15 test rows,
+  its sign varies, and its size is that of the learning-curve gain from 126
+  to 254 rows (0.31 mm), so it does not resolve a bed effect either way. The
+  main model's advantage over both comes from its larger training set. The
+  beds differ only by scene seed (same soil and target), so this tests a new
+  particle layout, not a new material.
+
+#### Review
+
+Batches 9 to 12 were reviewed together by fresh Claude sub-agents (mvp,
+read-only, CPU only). Round 1 (`results/earth_hole/reviews/batch09_12_round1.md`)
+found three blockers, all fixed before any transition was collected: map-cell
+normalization scales near zero (now one shared scale per map, floored at
+1 mm), no over-excavation term in the predicted merit (Batch 10), and study
+cost medians that counted failed episodes (Batch 12). Round 2
+(`batch09_12_round2.md`) found no blockers and led to three targeted tests.
+Round 3 (`batch09_12_round3.md`) covered the checks, study and hashing code
+added after round 2 and found two blockers: the spread was compared with the
+error against the wrong reference (a calibrated 3-member ensemble read 1.41,
+which I had reported as understatement), and the leave-one-bed-out comparison
+confounded a new bed with a third less training data. Both were fixed and the
+checks regenerated; the numbers above are the regenerated ones. Round 4
+(`batch09_12_round4.md`) confirmed the fixes and found no blockers; its three
+suggestions were taken.
+
+#### Unresolved
+
+- One soil, one shape, nominal numerics. No held-out material or shape family
+  was collected, so the spec's generalization holdouts are not tested.
+- No infeasible executed transitions: the false-feasible rate is unmeasured.
+- The map spread is about 1.6 times smaller than the map error. The
+  uncertainty penalty uses the remaining-volume disagreement, whose spread is
+  close to calibrated; its weight was set before training and not tuned.
+- The bounded phase-timing inputs of Batch 10 step 4 were not added; durations
+  stay fixed.
+
+### Batch 10: surrogate search verified in Newton, and CEM on the same model (implemented and piloted)
+
+New: `surrogate_planning.py` (`gradient_search`, `model_cem`, `predicted_merit`,
+`search_and_verify`), `configs/earth_hole/mpc_pilot.json`, `surrogate_open` in
+`planning.compare`.
+
+- `predicted_merit` scores a two-cycle plan on the ensemble the way `merit`
+  scores it in Newton: remaining plus over-excavated volume over the required
+  volume, soil outside the spoil zone over the required mass, and the energy
+  term, plus penalties of 1 per required volume of ensemble disagreement on the
+  remaining volume and 2 per unit of predicted infeasibility below 0.5. The
+  weights were set before training and were not tuned.
+- Gradient search: 16 random starts, 150 Adam steps each on the unit box
+  (2,416 model plan evaluations). Model CEM gets the same number of plan
+  evaluations (population 64, 8 elites; 2,368 used).
+- The best three plans of each optimizer run in one Newton batch from the
+  saved bed (6 worlds, both shortlists at once). Only a plan that completes
+  every cycle feasibly can be selected; the lowest verified merit wins. The
+  model never decides feasibility.
+
+Commands (scene seeds 42 and 1, as in Batch 8):
+
+```bash
+for scene in 42 1; do
+  .venv/bin/python -m newton_demo.earth_hole.cli compare --methods heuristic,surrogate_open --config configs/earth_hole/mpc_pilot.json \
+    --seed 0 --output results/earth_hole/search/surrogate_seed_$scene --override "{\"simulation\": {\"seed\": $scene}}"
+done
+```
+
+Two-cycle merit, lower is better (Batch 8 Newton CEM numbers repeated for
+reference; `comparison.json` in each folder):
+
+| Scene | Heuristic | Newton CEM, 18 plans | Surrogate gradient, best verified | Model CEM, best verified |
+| --- | --- | --- | --- | --- |
+| 42 | 0.990 | 1.028 | 0.851 | 0.840 |
+| 1 | 0.978 | 1.013 | 0.848 | 0.851 |
+
+| Scene 42 plan | Missing (% of required) | Over (% of required) | Outside spoil zone (kg) | Spoil gain (kg) | Estimated energy (kJ) |
+| --- | --- | --- | --- | --- | --- |
+| heuristic | 22.7 | 9.5 | 7.03 | 9.19 | 9.71 |
+| surrogate gradient, selected | 39.7 | 0.0 | 4.65 | 2.48 | 8.88 |
+| model CEM, selected | 36.4 | 0.0 | 4.90 | 2.68 | 8.86 |
+
+- Both model-based searches beat the heuristic and direct Newton CEM on the
+  two-cycle merit, on both scenes, after verification in Newton. All 12
+  verified plans completed feasibly.
+- They win by digging less: the selected plans use nearly the shortest run
+  (0 to 0.05 of the unit box in both cycles), remove 58 to 64 % of the
+  required volume in two cycles against the heuristic's 77 to 78 %,
+  over-excavate nothing and leave 2.1 to 2.7 kg less soil outside the spoil
+  zone. Less soil reaches the spoil zone (2.3 to 2.7 kg against 9.1 to
+  9.2 kg). Whether digging less
+  per cycle still finishes the hole within 8 cycles is the question for the
+  Batch 11 episodes. A short horizon rewards this.
+- Prediction error on verified plans: the verified minus predicted merit is
+  +0.016 to +0.056 and -0.064 to -0.067 for gradient picks, and -0.033 to
+  -0.079 for model-CEM picks. Within each shortlist the model's order does not
+  match the verified order: the gradient's best predicted plan (0.888) was the
+  worst verified (0.929 and 0.944). The gradient reaches lower predicted merit
+  than model CEM (0.888 against 0.918) without a better verified result, which
+  is what an optimizer exploiting model error looks like. Equal model
+  evaluations, not equal wall time: gradient search took 2.6 to 2.7 s, model
+  CEM 0.33 s.
+- The two scenes selected nearly the same plans: one optimizer seed, and the
+  scene seed only jitters the particle bed.
+- Online cost per two-cycle plan: model search 3 s plus one Newton batch of 2
+  cycles (516 to 524 s, 12 world-cycles) against 6 batch cycles for 18 Newton
+  CEM candidates (about 1,530 s, 36 world-cycles) plus 2 cycles of execution.
+  Each run: 4 batch cycles, 24 world-cycles, 1,055 to 1,083 s end to end, GPU
+  pool 3.0 GB.
+- Offline cost: 15,871 s of GPU collection and 82 s of CPU training. At about
+  1,010 s saved per two-cycle decision against direct CEM, the dataset pays
+  for itself after about 16 decisions, two eight-cycle episodes, at this
+  CEM budget. The Batch 11 ledgers give the measured per-episode figures.
+
+Process notes for scene 42 (`surrogate_seed_42`):
+
+- From about 04:56:00 to 04:58:35 a CPU test run of mine used the wrong
+  selector (`-m "not gpu"`; GPU tests are selected by name, so the right one
+  is `-k "not gpu"`) and started a GPU planning test while this run was on the
+  GPU. I stopped it by process id. The scene 42 wall times include about
+  2.5 min of shared GPU; physics outcomes are unaffected. Scene 1 ran alone.
+- That run recorded `source_sha256` when it finished, after I had edited
+  `surrogate.py` (training refactor and checks), `cli.py`, `planning.py` and
+  `mpc.py` (hashes now read at process start). None of these edits changes
+  what `compare` computes, but its hashes describe the edited files. From
+  scene 1 on, hashes are read when the process starts.
+
+#### Review
+
+Rounds 1 and 2 of the Batch 9 to 12 review covered this batch; see Batch 9.
+
+#### Unresolved
+
+- The finer-numerics recheck of selections is done for the study episodes
+  (Batch 12), not for these open-loop pilots.
+- Bounded phase timing (step 4) was not implemented: durations stay fixed.
+- Penalty weights were set before training, not from validation calibration.
+  The Batch 9 checks find the remaining-volume spread close to calibrated
+  (error over spread 1.03 and 1.17) and the map spread about 1.6 times too
+  small.
+
+### Batch 11: cycle-level MPC episodes (implemented and piloted on scene 42)
+
+New: `mpc.py` (`run_mpc`, `decide`, `reexecute`), the episode methods
+`heuristic_episode`, `surrogate_mpc` and `cem_mpc` in `compare`,
+`tests/test_earth_hole_mpc.py`.
+
+- After every executed cycle the planner keeps world 0's actual soil, machine
+  and controller state as the decision state. Each decision plans two cycles
+  from that state (one at the last decision, so no plan runs past the 8-cycle
+  budget), executes only the first cycle in world 0, and repeats. Physics is
+  paused while planning, and the planning time is the decision latency.
+- `cem_mpc` runs the Batch 8 Newton CEM (3 generations of 6 plans) from the
+  decision state in branched worlds. `surrogate_mpc` runs the Batch 10 search
+  and verifies 3 gradient and 3 model-CEM plans in Newton; it executes the
+  first cycle of the best verified gradient plan. `heuristic_episode` runs the
+  frozen heuristic under the same loop. All use 6 worlds, the same action box,
+  stroke template, controller, budget and ending.
+- An intermediate plan must complete every cycle in Newton; a decision with no
+  such plan stops the episode with `no_verified_plan`. Success is judged once,
+  on the final settled state.
+
+Commands (scene 42, optimizer seed 0):
+
+```bash
+for method in heuristic_episode surrogate_mpc cem_mpc; do
+  .venv/bin/python -m newton_demo.earth_hole.cli compare --methods $method --config configs/earth_hole/mpc_pilot.json \
+    --seed 0 --output results/earth_hole/mpc/pilot_42 --override '{"simulation": {"seed": 42}}'
+done
+```
+
+Final settled state after 8 cycles (`mpc.json` in each method folder):
+
+| Method | Task success | Missing (% of required) | Over (% of required) | Outside spoil zone (kg) | Spoil gain (kg) | Bottom coverage | Estimated energy (kJ) | Newton world-cycles | End to end (s) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| heuristic | no | 7.9 | 19.5 | 7.58 | 17.07 | 0.68 | 36.5 | 48 | 2,097 |
+| surrogate MPC | no | 39.7 | 1.0 | 5.57 | 3.42 | 0.23 | 35.3 | 138 | 6,028 |
+| CEM-MPC | no | 16.8 | 4.2 | 7.03 | 10.29 | 0.63 | 35.4 | 318 | 13,845 |
+
+Limits: missing and over 10 % of required, outside spoil zone 1.13 kg,
+bottom coverage 0.9.
+
+- Every executed cycle of every method completed feasibly. No episode passes.
+  Every episode stopped at the 8-cycle budget.
+- The heuristic gets the hole within the volume limit (7.9 % missing) but
+  over-excavates (19.5 %), raises protected ground and adds 5.2 kg to other
+  ground plus 2.3 kg of required soil left in the ring.
+- Surrogate MPC stalls after its second cycle: over the last six cycles the
+  missing volume moves between 39.7 and 48.9 % of required, and ends
+  0.8 points below its value after cycle 2 (40.5 %). Every stroke is
+  short (run 0.06 to 0.08 m against the heuristic's 0.16 to 0.26 m), and from
+  decision 1 on also shallow (bottom 0.236 to 0.244 m against 0.195 m). These
+  strokes push required soil into the ring around the hole (4.8 kg) and lift
+  little out (3.4 kg to the spoil zone in 8 cycles). The verified two-cycle
+  merits of all candidates from decision 1 on are 0.87 to 1.02. My first
+  reading was that under this merit and a two-cycle horizon removing more
+  soil also puts more soil outside the spoil zone, so the two terms nearly
+  cancel. The CEM-MPC episode below argues against that being the whole cause.
+- Replanning changed all 7 comparable decisions by more than 5 % of a
+  parameter's search range (largest per decision 9 to 69 %). The executed
+  action differs from the previous plan's second cycle by up to 0.14 rad of
+  yaw (36 % of its 0.4 rad range) and 0.20 m of end radius (69 % of 0.29 m);
+  run length and bottom height stayed within 0.02 m (9 % of their ranges).
+- Prediction against verification over the 8 decisions (24 plans per
+  search): gradient picks verified 0.028 worse than predicted on average
+  (median 0.037), model-CEM picks 0.004 (median -0.005). Among completed
+  plans, the gradient's best predicted plan verified best in 0 of 8
+  shortlists and model CEM's in 2 of 8; a random order gives 2.8. The
+  gradient's third-ranked plan verified best at all 8 decisions, and its
+  optimism falls with rank (+0.056, +0.042 and -0.011 for ranks 1 to 3);
+  model CEM shows no such pattern (+0.006, +0.002, +0.005). The plans the
+  gradient rates best are the ones that exploit model error most. One plan
+  of each search failed in Newton. The executed cycle comes from the best
+  verified gradient plan, so the ranking error costs shortlist quality, not
+  selection.
+- Surrogate MPC costs: 23 batch cycles (138 world-cycles), decision latency
+  521 to 529 s (260 s at the one-cycle last decision), two of 48 verified plans
+  failed in Newton (decisions 1 and 3), GPU pool 4.1 GB.
+- CEM-MPC (3 generations of 6 two-cycle plans per decision in Newton) keeps
+  digging after cycle 2: missing volume 77.2, 49.8, 31.4, 27.1, 26.4, 26.3,
+  18.1 and 16.8 % after cycles 1 to 8. It also slows in the middle (cycles 5
+  and 6 remove 0.7 and 0.1 % of required). It over-excavates 4.2 % and leaves
+  7.03 kg outside the spoil zone (2.52 kg on other ground, 4.51 kg of
+  required soil in the ring). Executed strokes: run 0.09 to 0.20 m, bottom
+  0.193 to 0.229 m.
+- Geometry and disposal score of the final state (the merit without energy,
+  lower is better): heuristic 0.942, surrogate MPC 0.898, CEM-MPC 0.831.
+  No method meets the 1.13 kg outside-spoil limit; the closest is surrogate
+  MPC at 5.57 kg, and it gets there by removing little soil.
+- The surrogate MPC stall is not only a property of the merit and the
+  two-cycle horizon: CEM-MPC uses the same merit, horizon and budget and
+  keeps removing soil. The Batch 9 checks give one likely reason: from cycle
+  4 on the model's one-cycle error is level with no change, so it predicts
+  late-episode strokes no better than "nothing moves". I have not isolated
+  this cause.
+- CEM-MPC replanning also changed all 7 comparable decisions by more than
+  5 % of a range (largest per decision 20 to 66 %). The median change from the
+  previous plan's second cycle is 0.032 rad of yaw, 0.023 m of end radius,
+  0.039 m of run and 0.021 m of bottom height (8, 8, 20 and 30 % of their
+  ranges). Surrogate MPC changes mostly where it swings and where the run ends
+  (medians 14 % of each range), CEM-MPC mostly how long and how deep it cuts.
+- CEM-MPC costs: 53 batch cycles (318 world-cycles), decision latency 1,553
+  to 1,588 s (788 s at the one-cycle last decision), GPU pool 4.1 GB,
+  13,845 s end to end (13,857 s process wall time).
+- Amortization, measured: surrogate MPC took 7,817 s less than CEM-MPC on
+  this episode, so the 15,871 s dataset is repaid in time after about two
+  episodes. On this scene it also left a worse final state (0.898 against
+  0.831), so the time saving is not a like-for-like saving.
+
+Decision: the study runs with the frozen merit, horizon, budgets and
+tolerances of `configs/earth_hole/study.json`, unchanged after these pilots.
+Spec section 6 would allow re-weighting after a validation pilot, but that
+would need a new pilot round (about 6 GPU hours) and no tested weight is
+known to meet the 1.13 kg limit. The pilot behaviour above is reported as
+found.
+
+#### Review
+
+Rounds 1 and 2 of the Batch 9 to 12 review covered this batch; see Batch 9.
+
+#### Unresolved
+
+- One scene and one optimizer seed per method.
+- The shared-material-mismatch arm (step 4) was not run: every planner used the
+  true material. The Newton predictor reads the full simulator state, so
+  `cem_mpc` is a simulator-oracle baseline, not a sensor-based controller.
+- No matched full-remaining-horizon subset was run: the open-loop pilots plan
+  two cycles, the episodes eight, so feedback and horizon effects are not
+  separated.
+
+### Batch 12: frozen study and throughput benchmark (protocol frozen, benchmark done, study running)
+
+New: `study.py` (`manifest`, `run_study`, `run_refined`, `report`, `plot_progress`),
+`benchmark.py`, `configs/earth_hole/study.json`, `study` and `benchmark` in `cli.py`.
+
+#### Frozen protocol
+
+`configs/earth_hole/study.json` was written before any study scene ran, after the
+Batch 8 CEM pilots and the throughput benchmark, and was not changed after the
+Batch 11 episode pilots (see the decision there).
+
+- Measured costs at 6 worlds set the scope: about 255 s per batch cycle, so a
+  heuristic episode is about 35 min, a surrogate MPC episode about 1.7 h and a
+  CEM-MPC episode about 3.9 h (Batch 11 pilots: 2,097, 6,028 and 13,845 s).
+  The specification's matrix (3 soils x 3 shapes x 2 settings x 5 scenes) would
+  take several hundred GPU hours. It is reduced to one family: the round hole,
+  the medium soil and the nominal numerics, on scene seeds 7, 8 and 9 (kept
+  apart from the pilot seeds 42 and 1 and the collection seeds 101 to 103).
+- Why one family: the surrogate's labels are measured against the round target,
+  so another shape needs its own collection, and the other soils were not
+  qualified for multi-cycle digging (Batch 6).
+- Methods `heuristic_episode`, `surrogate_mpc` and `cem_mpc`, optimizer seed 0,
+  budgets, tolerances and success rule of `mpc_pilot.json` and `pilot.json`.
+  Method order within each scene is shuffled with seed 2026. The heuristic is
+  the reference for paired differences.
+- Every finished episode is re-executed open loop at the refined setting
+  (30 mm grid, 10 mm particle spacing, 2.5 ms coupling, 0.625 ms rigid step,
+  100 iterations) in one world. Outcome and ranking changes are reported.
+- Not run: held-out soil and shape, the third numerical setting, and the
+  timing, mismatch and uncertainty ablations.
+
+Commands (one GPU process at a time):
+
+```bash
+.venv/bin/python -m newton_demo.earth_hole.cli study --config configs/earth_hole/study.json --output results/earth_hole/study
+.venv/bin/python -m newton_demo.earth_hole.cli study --refined --output results/earth_hole/study
+.venv/bin/python -m newton_demo.earth_hole.cli study --report-only --output results/earth_hole/study
+```
+
+The study started at 11:38 on 2026-12-11. The planned GPU time is about
+18.6 h for the nine episodes and about 7.4 h for the refined re-executions
+(368 s per refined cycle in Batch 6, 72 cycles).
+
+Code changes after the study started. The first episode (scene 7, surrogate
+MPC) started at 11:38 and recorded its source hashes then. Between 11:48 and
+12:07, after review rounds 3 and 4, I edited `surrogate.py` (the checks and
+their plot), `study.py` (report, replanning ranges, provenance, ensemble hash
+list and prediction figure), and `planning.py` and `mpc.py` (one shared hash
+helper that imports the learned-model modules before hashing, and the
+ensemble file's hash in `mpc.json`). None of these edits changes what an
+episode computes. Every later episode records the new hashes, and the study
+report lists each episode whose hashes differ from the first one's
+(`source_changes_against_first_episode`). For 222 s from about 11:52 the
+surrogate checks were refitted on the CPU (4 threads, GPU hidden) while the
+first episode ran on the GPU, and the CPU tests of the review ran beside it
+earlier.
+
+Interruption. At about 20:58 Claude Code stopped the queue because the machine
+was critically low on host memory. Another project's job had started about a
+minute earlier (`experiments.gpu_large_train --phase compile --workers 9`, nine
+processes of about 24 GB resident each; 83 GB total, 11 GB available
+afterwards). Episodes 1 to 5 had finished with exit code 0 and are kept. The
+sixth (scene 8, CEM-MPC) had run 68 min and finished 2 of its 8 decisions. It
+left no result file, so a restarted study runs it again from the start with the
+same seeds. Its log is kept as
+`results/earth_hole/study/round_medium/scene_8/cem_mpc_stopped_2058.log`. The
+ledger has no entry for it because the study process was stopped too. The
+study waits for a restart.
+
+Cluster workers (prepared, not yet run). The machine has one A100, and the
+Batch 12 benchmark shows it near its peak at the study's 6 worlds (0.43 of
+0.50 world-seconds per wall second, interpolated between 4 and 8 worlds). A
+second process on the same card would add at most about 15 %. The rest of the
+queue is independent jobs: 4 episodes, 9 refined re-executions and 6
+recording re-executions. So I added a worker mode for running them on several
+single-GPU jobs or one 4-GPU job on Narval:
+
+- `study --worker` and `study --refined --worker` take tasks through
+  exclusive-create claim files. In the refined step a worker waits for
+  episodes that others are still running. The report is built afterwards
+  with `study --report-only`, which reads results only.
+- Every ledger entry records host, cluster, Slurm job and GPU index. The
+  report summarises wall time and decision latency per machine, pairs wall
+  times only on the same machine, and marks machines by marker shape in the
+  timing panels.
+- A resumed study asserts that its manifest equals the frozen one.
+- Replay reads `EARTH_HOLE_EGL_DEVICE`.
+- New scripts in `scripts/narval/` (environment, worker, job scripts and
+  pinned requirements).
+
+Tests: a worker test (a claim held by another worker, waiting for its episode,
+hosts kept apart in the report), plus stub tests of `reexecute` and of
+`record_episode`. All 50 CPU hole tests pass. Two concurrent shell workers
+with stand-in commands split the six recording re-executions with none run
+twice. These edits change `study.py`, `cli.py` and `recording.py`, so
+episodes 6 to 9 will record new source hashes; none of the edits changes what
+an episode computes.
+
+The recording re-executions of workstation episodes (scene 42 pilots, scene
+7) will run on another A100. Each `reexecution.json` records whether the
+re-execution reproduced the episode (`identical`) and the largest difference
+in the hole measures, to check before a video stands for the reported episode.
+
+Reviews: round 1 found two blockers. Wall times and latencies from different
+machines were pooled, and the docs told users to build the report with a
+plain `study` run, which restarts unfinished episodes. Both are fixed, along
+with its suggestions: input checks in the worker, a per-process wait in the
+node job, and no `WARP_CACHE_PATH` (the code sets Warp's cache to
+`<venv>/cache/warp`). Round 2 found the same plain-run advice left in the
+`--worker` help and in this entry, now fixed. Following its suggestion, the
+job time limit is now 14 h.
+
+Estimated wall time for the remaining work (from the measured job times; not
+run yet): about 5.5 h on four A100s, against about 20 h on this machine. The
+floor is about 4.6 h, one CEM-MPC episode (3.8 h) followed by its refined run
+(0.8 h).
+
+Results: this entry is completed when the study and the refined re-executions
+finish.
+
+#### Throughput benchmark
+
+```bash
+.venv/bin/python -m newton_demo.earth_hole.cli benchmark --worlds 1,4,8,16,32 --repeats 3 --output results/earth_hole/benchmark
+```
+
+Each measurement is its own process: build the episode on `configs/earth_hole/numerics.json`,
+settle, then time the approach and cut of one scoop (5.5 s simulated, 243,000 particles per
+world, CUDA graphs on). The timed span is the stepping loop only; setup and host copies are
+reported separately. Repetitions are interleaved by world count. No other GPU process of mine
+ran during the 2,693 s run, and `nvidia-smi` listed no other project's GPU process at 21:42
+(before) or at 22:58 (after); it was not polled during the run.
+
+| Worlds | World-seconds per wall second (median of 3) | Stepping (s) | Setup (s) | GPU pool high-water (GB) |
+| --- | --- | --- | --- | --- |
+| 1 | 0.179 | 30.7 | 6.6 | 0.63 |
+| 4 | 0.366 | 60.1 | 8.4 | 1.84 |
+| 8 | 0.498 | 88.3 | 11.0 | 3.58 |
+| 16 | 0.485 | 181.3 | 16.1 | 7.05 |
+| 32 | 0.505 | 348.8 | 25.7 | 13.99 |
+
+The three repeats agree within 0.2 % at every count. Throughput rises 2.8 times from 1 to 8
+worlds and is flat from 8 to 32; memory grows about 0.44 GB per world. More worlds therefore
+buy more candidates per batch, not more simulation per second. The collection uses 16 worlds;
+the planners use 6, the pilot setting chosen before this benchmark. Six worlds were not
+measured; they lie between 0.37 at 4 and 0.50 at 8. No profiler was run, and no FLOPS figure
+is claimed.

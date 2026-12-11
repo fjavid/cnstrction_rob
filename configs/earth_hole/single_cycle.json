@@ -1,0 +1,212 @@
+{
+  "extends": "air.json",
+  "note": "One scoop, swing, dump and return in soil. Through the cut the bucket pitch keeps the heel of the bottom plate on the track its leading edge has already cut, so the plate slices and does not press into uncut soil. The dump is a bucket rotation about a fixed wrist. Site layout and numerics are pilot values until the numerical freeze.",
+  "run_cycles": [
+    "scoop"
+  ],
+  "site": {
+    "wall_thickness_m": 0.1,
+    "wall_height_m": 0.26
+  },
+  "soil": {
+    "young_modulus": 1000000000000000.0,
+    "poisson_ratio": 0.3,
+    "friction": 0.68,
+    "yield_pressure": 1000000000000.0,
+    "yield_stress": 0.0,
+    "tensile_yield_ratio": 0.0,
+    "hardening": 0.0,
+    "dilatancy": 0.0,
+    "collider_friction": 0.4
+  },
+  "simulation": {
+    "grid_spacing_m": 0.04,
+    "particle_spacing_m": 0.0133333,
+    "coupling_dt_s": 0.005,
+    "mpm_iterations": 50,
+    "cells_per_world": 32768,
+    "seed": 42,
+    "settle_s": 0.6
+  },
+  "visualization": {
+    "record_particles": true,
+    "particle_fps": 15
+  },
+  "cycles": {
+    "scoop": [
+      {
+        "name": "approach",
+        "duration_s": 2.5,
+        "points": [
+          [
+            0.62,
+            0.72,
+            1.15,
+            0.0
+          ],
+          [
+            0.9,
+            0.62,
+            -0.3254,
+            0.0
+          ],
+          [
+            1.1949,
+            0.315,
+            -0.6509,
+            0.0
+          ]
+        ]
+      },
+      {
+        "name": "dig",
+        "duration_s": 6.0,
+        "points": [
+          [
+            1.1949,
+            0.315,
+            -0.6509,
+            0.0
+          ],
+          [
+            1.1515,
+            0.295,
+            -0.6255,
+            0.0
+          ],
+          [
+            1.0779,
+            0.2037,
+            -0.728,
+            0.0
+          ],
+          [
+            0.9276,
+            0.2034,
+            -0.4377,
+            0.0
+          ],
+          [
+            0.7905,
+            0.2064,
+            -0.0443,
+            0.0
+          ],
+          [
+            0.6661,
+            0.2967,
+            0.3371,
+            0.0
+          ],
+          [
+            0.6286,
+            0.4224,
+            0.8203,
+            0.0
+          ],
+          [
+            0.6443,
+            0.5836,
+            0.6643,
+            0.0
+          ],
+          [
+            0.619,
+            0.6689,
+            1.1316,
+            0.0
+          ],
+          [
+            0.62,
+            0.72,
+            1.15,
+            0.0
+          ]
+        ]
+      },
+      {
+        "name": "swing",
+        "duration_s": 3.0,
+        "points": [
+          [
+            0.62,
+            0.72,
+            1.15,
+            0.0
+          ],
+          [
+            0.75,
+            0.8,
+            1.15,
+            0.3028
+          ],
+          [
+            0.9212,
+            0.7892,
+            1.15,
+            0.757
+          ]
+        ]
+      },
+      {
+        "name": "dump",
+        "duration_s": 2.5,
+        "dwell_s": 1.0,
+        "points": [
+          [
+            0.9212,
+            0.7892,
+            1.15,
+            0.757
+          ],
+          [
+            0.9133,
+            0.5508,
+            0.4,
+            0.757
+          ],
+          [
+            1.0846,
+            0.3639,
+            -0.4,
+            0.757
+          ],
+          [
+            1.3381,
+            0.3566,
+            -1.2,
+            0.757
+          ]
+        ]
+      },
+      {
+        "name": "return",
+        "duration_s": 3.5,
+        "dwell_s": 0.5,
+        "points": [
+          [
+            1.3381,
+            0.3566,
+            -1.2,
+            0.757
+          ],
+          [
+            0.9,
+            0.7,
+            0.0,
+            0.3785
+          ],
+          [
+            0.62,
+            0.72,
+            1.15,
+            0.0
+          ]
+        ]
+      }
+    ]
+  },
+  "tolerances": {
+    "settled_p99_speed_m_s": 0.02
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "extends": "search_pilot.json",
+  "note": "Batch 10 and 11 pilot. Surrogate search options: gradient search from 16 random starts for 150 Adam steps on the ensemble's predicted merit, and CEM on the same model with the same number of plan evaluations. Penalties are in merit units: one per required volume of ensemble disagreement on the remaining volume, two per unit of predicted infeasibility below a probability of 0.5. The receding-horizon methods plan two cycles and execute one, up to the episode budget of pilot.json.",
+  "surrogate_search": {
+    "ensemble": "results/earth_hole/surrogate/pilot/ensemble.pt",
+    "starts": 16,
+    "steps": 150,
+    "learning_rate": 0.05,
+    "cem_population": 64,
+    "cem_elite": 8,
+    "penalties": {
+      "uncertainty": 1.0,
+      "infeasible": 2.0
+    }
+  }
+}
