@@ -150,3 +150,38 @@ def test_record_episode_joins_every_saved_cycle_in_order(tmp_path, monkeypatch):
     assert result["frames"] == result["decoded_frames"] == 4+5+6
     again = recording.record_episode(tmp_path)                          # a finished part is read, not rendered again
     assert rendered == ["cycle_01", "cycle_02", "cycle_03"] and again["video_sha256"] == result["video_sha256"]
+
+
+def test_artifact_check_finds_missing_paths_short_videos_and_unreproduced_episodes(tmp_path):
+    """Every cited path must exist, every cited video must decode to the frames its record names, and a
+    re-execution's video must come from a re-execution that reproduced its episode."""
+    import json
+    import subprocess
+    import imageio_ffmpeg
+    from newton_demo.earth_hole.artifacts import check_artifacts
+    run = tmp_path/"results/earth_hole/a"
+    for clip in (run/"video", tmp_path/"results/earth_hole/b"):
+        clip.mkdir(parents=True)
+        subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+                        "testsrc=size=64x48:rate=15:duration=0.4", "-pix_fmt", "yuv420p", str(clip/"episode.mp4")], check=True)
+    (run/"video/episode_recording.json").write_text(json.dumps({"frames": 6}))
+    reexecution = {"override": None, "final_hole_absolute_difference": {"missing_volume_m3": 2e-19, "spoil_net_gain_kg": 0.}}
+    (run/"reexecution.json").write_text(json.dumps(reexecution))
+    (run/"x.png").write_bytes(b"")
+    document = tmp_path/"report.md"
+    document.write_text("`results/earth_hole/a/{x,y}.png`, `results/earth_hole/a/*.npz`, `results/earth_hole/a/video/*.mp4`, "
+                        "`results/earth_hole/<method>/z.png`")
+    result = check_artifacts(document, tmp_path/"out", root=tmp_path)
+    assert result["missing_patterns"] == ["results/earth_hole/a/*.npz", "results/earth_hole/a/y.png"] and not result["passed"]
+    assert result["videos"] == [{"video": "results/earth_hole/a/video/episode.mp4", "frames_recorded": 6, "frames_decoded": 6,
+                                 "whole": True, "reexecution_largest_difference": 2e-19, "reproduces_episode": True}]
+    document.write_text("`results/earth_hole/a/x.png` and `results/earth_hole/a/video/episode.mp4`")
+    assert check_artifacts(document, tmp_path/"out", root=tmp_path)["passed"]
+    (run/"video/episode_recording.json").write_text(json.dumps({"frames": 7}))      # a shortened video
+    reexecution["final_hole_absolute_difference"]["missing_volume_m3"] = 1e-6       # and a re-execution that diverged
+    (run/"reexecution.json").write_text(json.dumps(reexecution))
+    result = check_artifacts(document, tmp_path/"out", root=tmp_path)
+    assert result["checks"] == {"cited_paths_exist": True, "cited_videos_decode_whole": False,
+                                "recorded_videos_reproduce_episodes": False}
+    document.write_text("`results/earth_hole/b/episode.mp4`")                     # no record of its frames
+    assert check_artifacts(document, tmp_path/"out", root=tmp_path)["videos"][0]["whole"] is False

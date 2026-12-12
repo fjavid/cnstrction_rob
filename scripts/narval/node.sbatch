@@ -2,6 +2,9 @@
 # One job with a whole Narval GPU node: four study workers, one per A100, each with 12 cores.
 #   sbatch --account=<allocation> scripts/narval/node.sbatch
 # Equivalent to `sbatch --array=1-4 scripts/narval/worker.sbatch`; whole-node jobs can wait longer to start.
+# Limitation: rendering uses EGL device ${EARTH_HOLE_EGL_DEVICE:-0} in every worker, and EGL sees all four
+# GPUs here, so a worker's videos can render on a GPU where another worker's timed episode runs. The array
+# job (one GPU per job) has no such overlap; it ran the study.
 #SBATCH --job-name=earth-hole-node
 #SBATCH --nodes=1
 #SBATCH --gpus-per-node=a100:4
@@ -10,7 +13,7 @@
 #SBATCH --time=14:00:00
 #SBATCH --output=earth_hole_node_%j.out
 set -euo pipefail
-module load StdEnv/2023 python/3.12
+unset PIP_CONFIG_FILE PYTHONPATH EBPYTHONPREFIXES     # the .venv has its own CPython; Alliance's Python paths stay out
 cd "$SLURM_SUBMIT_DIR"
 source "${EARTH_HOLE_ENV:-.venv}/bin/activate"
 export OMP_NUM_THREADS=12

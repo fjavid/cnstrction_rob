@@ -11,7 +11,7 @@ from .config import load_config
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["validate", "diagnose", "simulate", "replay", "sweep", "compare", "collect", "train", "benchmark", "reexecute", "study"])
-    parser.add_argument("--check", choices=["target", "contact", "pilot", "numerics", "soils", "strokes", "continuation", "episodes", "surrogate"], default="target")
+    parser.add_argument("--check", choices=["target", "contact", "pilot", "numerics", "soils", "strokes", "continuation", "episodes", "surrogate", "artifacts"], default="target")
     parser.add_argument("--stage", choices=["reproduce", "variability", "repair", "sweep", "scenes", "leak", "geometry", "depth", "qualify", "watertight"])
     parser.add_argument("--config", type=Path)
     parser.add_argument("--output", type=Path)
@@ -30,6 +30,7 @@ def main():
                         "with --report-only (a plain study run restarts unfinished episodes)")
     parser.add_argument("--override", type=json.loads, help="JSON object merged over the configuration, for pilots")
     parser.add_argument("--run", type=Path, help="Directory of a saved cycle, for replay")
+    parser.add_argument("--document", type=Path, default=Path("earth_hole_report.md"), help="validate --check artifacts: the report to check")
     parser.add_argument("--viewer", choices=["gl"], default="gl")
     parser.add_argument("--record", action="store_true")
     args = parser.parse_args()
@@ -154,6 +155,9 @@ def main():
     elif args.check == "surrogate":
         from .surrogate import check
         result = check(args.output)     # the training folder: reads ensemble.pt, writes checks.json there
+    elif args.check == "artifacts":
+        from .artifacts import check_artifacts
+        result = check_artifacts(args.document, args.output)
     elif args.check == "pilot":
         from .pilot_report import validate_pilot
         result = validate_pilot(args.output)

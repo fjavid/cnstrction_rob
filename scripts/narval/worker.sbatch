@@ -13,7 +13,7 @@
 #SBATCH --time=14:00:00
 #SBATCH --output=earth_hole_worker_%A_%a.out
 set -euo pipefail
-module load StdEnv/2023 python/3.12
+unset PIP_CONFIG_FILE PYTHONPATH EBPYTHONPREFIXES     # the .venv has its own CPython; Alliance's Python paths stay out
 cd "$SLURM_SUBMIT_DIR"
 source "${EARTH_HOLE_ENV:-.venv}/bin/activate"
 export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK

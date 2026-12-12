@@ -26,8 +26,9 @@ The hole-excavation extension (`src/newton_demo/earth_hole/`) adds base yaw,
 repeated digging and dumping on persistent soil, a specified round hole with a
 spoil zone, a learned cycle model, and heuristic, Newton CEM and learned-model
 planners run open loop and as receding-horizon controllers. No method finishes
-the hole within every tolerance; soil left outside the spoil zone is the binding
-failure. Results and limits are in [earth_hole_report.md](earth_hole_report.md),
+the hole within every tolerance, in a pilot and a frozen three-scene study; soil
+left outside the spoil zone is the binding failure. Direct Newton CEM-MPC leaves
+the lowest final score on every scene. Results and limits are in [earth_hole_report.md](earth_hole_report.md),
 commands in `RUNBOOK.md` and the plan in `SPECS/newton_earth_hole_plan.md`.
 
 ## Environment and installation

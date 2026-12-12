@@ -12,15 +12,25 @@ limit is soil outside the spoil zone: every eight-cycle episode leaves 5.6 to
 10.7 kg there against a limit of 1.13 kg (10 % of the required mass). Part of it
 is soil from the hole that the bucket drags toward the machine and leaves in a
 berm inside the allowed ring; the rest is pushed onto other ground. Bottom
-coverage (0.23 to 0.77 against 0.9) also fails in every episode.
+coverage (0.20 to 0.77 against 0.9) also fails in every episode.
 
 On the scene 42 pilot episodes the final geometry and disposal score (missing
 plus over-excavated volume over the required volume, plus soil outside the spoil
 zone over the required mass; lower is better) was 0.831 for CEM-MPC, 0.898 for
 surrogate MPC and 0.942 for the heuristic. Surrogate MPC stopped making progress
 after its second cycle and ended with 39.7 % of the required volume still in
-place. The frozen study on three further scenes is running; its results are
-added below when it finishes.
+place.
+
+The frozen study repeats this on three further scenes (seeds 7, 8 and 9), nine
+episodes in all, each re-executed at a finer numerical setting. No episode met
+the task. CEM-MPC had the lowest score on every scene, at both settings: 0.79
+to 0.82, against 0.93 to 0.98 for the heuristic and 0.93 to 0.97 for
+surrogate MPC. Paired by scene, CEM-MPC left 0.94 kg less soil outside the
+spoil zone than the heuristic, but 6.9 percentage points more of the required
+volume in place. Surrogate MPC stalled again on all three scenes. At the
+finer setting every score fell by 0.12 to 0.23. In total 87 % of that fall
+came from less soil counted outside the spoil zone (0.65 to 2.76 kg less). The heuristic and surrogate MPC
+swapped places on two of the three scenes.
 
 The learned model predicts the next soil map better than "nothing moves" on
 held-out trajectories (2.0 mm against 3.3 mm mean error per 60 mm cell). That
@@ -294,25 +304,101 @@ order per scene. Every finished episode is re-executed open loop at the refined
 setting (30 mm grid, 10 mm particles, 2.5 ms coupling, 100 iterations) in one
 world.
 
-Status: running since 11:38 on 2026-12-11. Planned GPU time is about 18.6 h for
-the episodes and about 7.4 h for the refined re-executions.
+The study started at 11:38 on 2026-12-11 on the workstation's A100. Five
+episodes finished there before the queue was stopped for low host memory. The
+other four, the nine refined re-executions and the recordings ran on four A100s
+of the Narval cluster, from 00:36 to 06:26 UTC on 2026-12-12. The environment there
+has the same package versions apart from open3d, which no hole code uses.
+
+Score is (missing + over-excavated volume)/required volume + soil outside the
+spoil zone/required mass; lower is better. Results:
+`results/earth_hole/study/study_report.json`.
+
+| Scene | Method | Missing | Outside spoil (kg) | Score | Refined score | Episode time (s) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 7 | Heuristic | 7.8 % | 7.76 | 0.978 | 0.760 | 2,070 |
+| 7 | Surrogate MPC | 36.0 % | 6.27 | 0.927 | 0.810 | 5,929 |
+| 7 | CEM-MPC | 15.9 % | 6.66 | 0.790 | 0.573 | 13,670 |
+| 8 | Heuristic | 10.9 % | 7.34 | 0.932 | 0.735 | 1,960 |
+| 8 | Surrogate MPC | 21.8 % | 8.07 | 0.970 | 0.841 | 5,853 |
+| 8 | CEM-MPC | 16.8 % | 6.68 | 0.820 | 0.608 | 13,288 |
+| 9 | Heuristic | 8.8 % | 7.79 | 0.971 | 0.742 | 2,041 |
+| 9 | Surrogate MPC | 41.5 % | 5.71 | 0.941 | 0.811 | 5,874 |
+| 9 | CEM-MPC | 15.4 % | 6.73 | 0.787 | 0.622 | 13,582 |
+
+Scenes 7 and 8 except scene 8's CEM-MPC ran on the workstation, the rest on
+Narval. The report keeps their timings apart.
+
+- Success: 0 of 3 for every method (Wilson 95 % interval 0 to 0.56), at
+  both settings. Every episode used its 8 cycles.
+  - Soil outside the spoil zone and bottom coverage fail in all nine.
+  - The heuristic meets the 10 % missing-volume limit on scenes 7 and 9, but
+    over-excavates on all three scenes.
+- Paired with the heuristic by scene (bootstrap 95 %; three scenes give only
+  ten distinct resamples, so the intervals are rough):
+  - CEM-MPC leaves 6.9 points more volume (5.9 to 8.1) and 0.94 kg less soil
+    outside (-1.09 to -0.66);
+  - surrogate MPC leaves 23.9 points more volume (10.9 to 32.7) and 0.95 kg
+    less outside (-2.08 to +0.73).
+- Surrogate MPC stalls as in the pilot. Its remaining volume rises from 0.40
+  to 0.45 after cycle 1 or 2 to 0.55 to 0.62 by cycle 6 or 7, with
+  dips of 0.07 to 0.08 on the way. It falls to 0.22 to 0.42 only at the end:
+  in the last cycle on scenes 7 and 9, in the last two on scene 8
+  (`study_progress.png`).
+  - Its model picked the verified best of a shortlist 5 times in 24 (gradient)
+    and 3 times in 24 (model CEM), where chance gives 8.5 and 8.0.
+  - Its predicted merit was optimistic by 0.039 and 0.028 on average.
+- Every one of the 21 compared decisions of each MPC method moved some
+  parameter by more than 5 % of its range from the previous plan, so
+  replanning did change the plan.
+- Estimated pump energy is 35.5 to 36.6 kJ per episode, lowest for CEM-MPC.
+  Energy and wall time are compared only over successful episodes, so there is
+  no paired cost difference. Decision latency is about 0.3 s for the heuristic,
+  510 s for surrogate MPC and 1,500 s for CEM-MPC (medians per machine in the
+  report).
+- Refined setting: every score falls, by 0.12 to 0.23, and 0.65 to 2.76 kg
+  less soil is counted outside the spoil zone. That accounts for 87 % of the
+  fall in total, but only 43 to 56 % for surrogate MPC on scenes 7 and 9,
+  where less volume is also missing. CEM-MPC stays first on all three
+  scenes. The heuristic and surrogate MPC, close in score, swap on scenes 7 and
+  9. Neither setting is a converged reference: at 10 mm particles the
+  measurement's grid uncertainty is as large as the tolerance (Batch 6).
+
+The settled sections (`results/earth_hole/study/study_sections.png`) show where
+the disposal limit is lost. Every hole has a berm 4.5 to 6.7 cm high on the
+machine side, inside the allowed edge, made of soil the bucket drags back as it
+leaves the cut.
+
+Provenance. Source files changed during the study, for reporting, provenance
+and the cluster workers. The report lists the changed files for each episode.
+The Narval jobs ran the Python source of commit 4a8f12d. The recording re-executions there replayed
+the saved actions of the scene 42 pilots (run before the study) and of the
+scene 7 episodes (run on the workstation). All six ended with the same soil
+masses and the same missing and over-excavated volumes to the last bits of a
+float64 sum (at most 2.2e-19 m^3). So the physics and the measurement of a given action sequence
+did not change with the edits or the machine. The planners were not re-run:
+that the planner edits (`mpc.py`, `planning.py`, `surrogate.py`: a shared hash
+helper and the ensemble hash in `mpc.json`) leave the chosen actions unchanged
+rests on reading the diff.
 
 ## Hypotheses
 
 The specification lists three hypotheses.
 
 1. Surrogate gradients reach a specified success rate with less total computation
-   than direct CEM. Not supported so far. No method reached success, so the
-   success rate is zero for all. On the open-loop two-cycle merit the learned model
-   beat Newton CEM at about one third of the online cost, but in closed loop it
-   stalled and left a worse final state than CEM-MPC on the pilot scene.
+   than direct CEM. Not supported. No method reached success, so the success
+   rate is zero for all. On the open-loop two-cycle merit the learned model
+   beat Newton CEM at about one third of the online cost. In closed loop it
+   stalled and had a higher (worse) final score than CEM-MPC on all four
+   scenes it ran on (42, 7, 8 and 9).
 2. Replanning improves completion under material mismatch. Not tested: every
    planner used the true material, and no mismatch arm ran.
 3. Numerical screening and uncertainty margins reduce false-feasible trajectories
    at a finer reference. Not testable as run: no executed transition was
    infeasible, so the false-feasible rate is unmeasured. The uncertainty weight
-   was fixed before training, and the finer-reference recheck of the study
-   episodes is pending.
+   was fixed before training. At the finer reference all nine study
+   episodes stay feasible: no false-feasible episode, and no arm without
+   screening to compare against.
 
 ## Related work
 
@@ -338,8 +424,10 @@ The specification's survey (section 2) named five close works. Against them:
 
 As it stands this is simulation evidence with a negative main result: under these
 tolerances neither the heuristic, direct Newton CEM-MPC nor the learned-model MPC
-finishes the hole, and the learned model's open-loop advantage did not survive
-closed-loop use. A stronger claim would need a stroke or bucket design that can
+finishes the hole, on any of four scenes. Direct Newton CEM-MPC has the lowest
+final score on all four, though it leaves more volume in place than the
+heuristic, at about seven times the heuristic's run time, and the
+learned model's open-loop advantage did not survive closed-loop use. A stronger claim would need a stroke or bucket design that can
 meet the disposal limit, labelled and recollected as a separate physical design,
 before comparing planners again.
 
@@ -354,9 +442,24 @@ before comparing planners again.
 - Throughput: `results/earth_hole/benchmark/throughput.png`.
 - Learned model: `results/earth_hole/surrogate/pilot/{surrogate,surrogate_checks}.png`.
 - Pilot episodes: `results/earth_hole/mpc/pilot_42/*/final_terrain.png`.
+- Study: `results/earth_hole/study/{study,study_progress,study_prediction,study_sections}.png`
+  and `results/earth_hole/study/round_medium/scene_{7,8,9}/*/final_terrain.png`.
 - Recordings: `results/earth_hole/air/*/recording/newton_machine.mp4` (machine in
   air) and `results/earth_hole/pilot/nominal_40mm/scoop/recording/newton_machine.mp4`
-  (one cycle in soil). Episode recordings are queued after the study.
+  (one cycle in soil).
+- Whole episodes, every cycle in order, from saved particle snapshots (the
+  first six re-executed for that, the last saved by the episode itself):
+  - the three scene 42 pilots:
+    `results/earth_hole/mpc/pilot_42/{heuristic_episode,surrogate_mpc,cem_mpc}_recorded/video/episode.mp4`;
+  - the three episodes of the first study scene:
+    `results/earth_hole/study/round_medium/scene_7/{heuristic_episode,surrogate_mpc,cem_mpc}_recorded/video/episode.mp4`;
+  - the frozen heuristic episode: `results/earth_hole/pilot/heuristic_fourth/video/episode.mp4`.
+
+  The episodes were chosen by rule before the study results were known: the
+  pilot scene and the first study scene, every method. All seven are failures,
+  as every episode is. They share one fixed camera and frame rate, and show the
+  reference and actual lip paths and the target, allowed-top and spoil-zone
+  outlines.
 
 ## Reproduction
 

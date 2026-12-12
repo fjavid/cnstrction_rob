@@ -363,6 +363,9 @@ def report(output):
     plot_progress(rows, methods, output/"study_progress.png")
     if any(row.get("prediction") for row in rows):
         plot_prediction(rows, output/"study_prediction.png")
+    scenes = [(f"scene {seed}", output/folder) for folder, seed in dict.fromkeys((case["folder"], case["scene_seed"]) for case in cases)]
+    if any((folder/method/"final_state.npz").exists() for _, folder in scenes for method in methods):
+        plot_sections(scenes, methods, output/"study_sections.png")
     return result
 
 
@@ -441,6 +444,72 @@ def plot_progress(rows, methods, path):
         axes[0].plot([], [], color=colors[method], label=method.replace("_", " "))
     axes[0].legend(fontsize=7.5, frameon=False)
     figure.text(.01, .01, "One line per episode, measured after each executed cycle (before the final settle)."+note, fontsize=7.5, color=muted)
+    figure.tight_layout(rect=(0, .05, 1, 1))
+    figure.savefig(path, dpi=170)
+    plt.close(figure)
+
+
+def settled_surfaces(folder):
+    """Recompute the measured surfaces of an episode's settled final state."""
+    from .metrics import evaluate_hole
+    config = json.loads((folder/"config.json").read_text())
+    with np.load(folder/"final_state.npz") as state:
+        initial, final, in_bucket = state["initial_particles"], state["particles"], state["in_bucket"]
+        masses = np.full(len(initial), float(state["particle_mass"]))
+    return evaluate_hole(initial, final, masses, config, in_bucket)
+
+
+def plot_sections(scenes, methods, path):
+    """Settled terrain along x and y through the hole centre, one column per scene, one line per method."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    ink, muted = "#191919", "#666666"
+    colors = dict(zip(methods, ["#888888", "#257de0", "#e0762a"]))
+    figure, axes = plt.subplots(2, len(scenes), figsize=(4.6*len(scenes), 8.), squeeze=False, sharey=True)
+    spacing = None
+    for column, (label, folder) in enumerate(scenes):
+        present = [method for method in methods if (folder/method/"final_state.npz").exists()]
+        for method in present:
+            metrics, fields = settled_surfaces(folder/method)
+            grid, target = fields["grid"], metrics["target"]
+            spacing, lo = grid["spacing"], grid["lo"]
+            x, y = [lo[a]+(np.arange(grid["shape"][a])+.5)*spacing for a in range(2)]
+            centre, half = target["footprint"]["center_xy_m"], target["footprint"]["size_m"][0]/2
+            i, j = int(np.argmin(np.abs(x-centre[0]))), int(np.argmin(np.abs(y-centre[1])))
+            outside = metrics["limits"]["material_outside_spoil_zone"]["value"]
+            text = f"{method.replace('_', ' ')}: missing {metrics['missing_volume_m3']/metrics['required_volume_m3']:.0%}, outside {outside:.1f} kg"
+            for row, (along, h0, h1, middle) in enumerate(((x, fields["initial_surface"][:, j], fields["final_surface"][:, j], centre[0]),
+                                                          (y, fields["initial_surface"][i], fields["final_surface"][i], centre[1]))):
+                axis = axes[row, column]
+                if method == present[0]:
+                    axis.plot(along, h0, color=muted, linewidth=.9, linestyle=":", label="before")
+                    axis.plot([middle-half, middle+half], [target["bottom_z_m"]]*2, color=ink, linewidth=1., linestyle="--",
+                              label="target bottom")
+                    margin = half+target["top_margin_m"]
+                    for edge in (middle-margin, middle+margin):
+                        axis.axvline(edge, color=muted, linewidth=.6, linestyle="-.")
+                    if row == 1:     # where the y section crosses the round spoil zone
+                        spoil = target["spoil"]
+                        reach = np.sqrt(max(spoil["size_m"][0]**2/4-(centre[0]-spoil["center_xy_m"][0])**2, 0.))
+                        axis.axvspan(spoil["center_xy_m"][1]-reach, spoil["center_xy_m"][1]+reach, color="#9b59b6", alpha=.08,
+                                     label="spoil zone")
+                axis.plot(along, h1, color=colors[method], linewidth=1.4, label=text if row == 0 else None)
+        axes[0, column].set_title(f"{label}: section along x through the hole centre", fontsize=8.5, loc="left", color=ink)
+        axes[1, column].set_title(f"{label}: section along y through the hole centre", fontsize=8.5, loc="left", color=ink)
+        axes[0, column].legend(fontsize=7, frameon=False, loc="upper center", bbox_to_anchor=(.5, -.2), ncol=1)
+        axes[1, column].legend(fontsize=7, frameon=False, loc="upper left")
+        axes[0, column].set_xlabel("World x (m)", fontsize=8, color=muted)
+        axes[1, column].set_xlabel("World y (m)", fontsize=8, color=muted)
+    for axis in axes.ravel():
+        axis.tick_params(labelsize=7.5, colors=muted)
+        for side in ("top", "right"):
+            axis.spines[side].set_visible(False)
+    for axis in axes[:, 0]:
+        axis.set_ylabel("Settled terrain height (m)", fontsize=8, color=muted)
+    figure.text(.01, .01, f"Terrain measured from particles after the final settle ({spacing*100:.0f} cm grid). Dash-dot: edge of "
+                "the allowed top footprint.\nSoil dug from the hole and left inside that edge counts against the outside-spoil limit.",
+                fontsize=7.5, color=muted)
     figure.tight_layout(rect=(0, .05, 1, 1))
     figure.savefig(path, dpi=170)
     plt.close(figure)

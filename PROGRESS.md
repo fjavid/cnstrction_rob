@@ -2384,7 +2384,7 @@ Rounds 1 and 2 of the Batch 9 to 12 review covered this batch; see Batch 9.
   two cycles, the episodes eight, so feedback and horizon effects are not
   separated.
 
-### Batch 12: frozen study and throughput benchmark (protocol frozen, benchmark done, study running)
+### Batch 12: frozen study and throughput benchmark (done; no method meets the task)
 
 New: `study.py` (`manifest`, `run_study`, `run_refined`, `report`, `plot_progress`),
 `benchmark.py`, `configs/earth_hole/study.json`, `study` and `benchmark` in `cli.py`.
@@ -2501,8 +2501,166 @@ run yet): about 5.5 h on four A100s, against about 20 h on this machine. The
 floor is about 4.6 h, one CEM-MPC episode (3.8 h) followed by its refined run
 (0.8 h).
 
-Results: this entry is completed when the study and the refined re-executions
-finish.
+Narval setup (2026-12-12). The checkout `~/work/cnstrction_rob` was
+fast-forwarded to the pushed commit `4a8f12d`. Changes made since then, all to
+`scripts/narval/` and not yet committed, were copied to Narval directly.
+
+- Environment: Alliance's Python rejects manylinux wheels from PyPI
+  (`_manylinux.manylinux_compatible` returns False), and its wheelhouse has
+  Warp only up to 1.14 and no Newton or MuJoCo-Warp. `setup_env.sh` therefore
+  installs `uv` 0.13.14 and CPython 3.12.3 into the repository's `.venv`. The
+  package list equals the workstation's apart from open3d, whose wheel needs
+  glibc 2.35 (Narval has 2.34) and which only Newton's examples use.
+- Inputs copied: the study folder, the scene 42 pilot episodes, the ensemble,
+  the frozen heuristic episode (for its video), one saved scoop cycle (for the
+  rendering check) and the workstation's Warp kernel cache.
+- Check job 12118192 (`check.sbatch`, node ng10203):
+  - driver 580.178.04, the same as the workstation, with an A100-SXM4-40GB and
+    an AMD EPYC 7413 host;
+  - 50 CPU tests pass, and one soil cycle on the GPU passes in 76 s using the
+    copied CUDA kernels (the only new cache entries were CPU objects from the
+    CPU tests);
+  - EGL device 0 renders on the A100 itself: a 293-frame replay in about
+    65 s, against about 10 min in software on the workstation.
+
+  Device 0 had shown the A100 renders, so I cancelled the job during the
+  device 1 check, which was no longer needed.
+- So the workers now also render each recording re-execution into one video
+  on their own GPU, plus the frozen heuristic episode.
+- Workers: job array 12119102, four single-GPU tasks on account
+  `def-mmehride`, started at 00:36 workstation time. Ledger `finished` stamps
+  are in each machine's local time (Narval's is US Eastern, 5 h behind).
+
+#### Results
+
+The Narval job array 12119102 ran from 00:36 to 06:26 workstation time (UTC) on
+2026-12-12, 5 h 50 min against the 5.5 h estimate. It used nodes ng31005,
+ng10203, ng10302 and ng10504. All four tasks ended COMPLETED with exit code 0
+after 5:24 to 5:49 each, and no log has a traceback. The job logs are in
+`results/earth_hole/narval_logs/`. Everything was copied back with rsync
+(claim files left out). A dry run first showed that the copy changed only
+two existing files:
+
+- the ledger, whose first 5 lines are unchanged, with 4 appended;
+- `scene_8/cem_mpc.log`, whose stopped-run content was already saved as
+  `cem_mpc_stopped_2058.log`.
+
+```bash
+sbatch --account=def-mmehride scripts/narval/check.sbatch
+sbatch --account=def-mmehride --array=1-4 scripts/narval/worker.sbatch
+# workstation, CPU only: tables, figures and study_sections.png
+.venv/bin/python -m newton_demo.earth_hole.cli study --report-only --output results/earth_hole/study
+```
+
+Each scene's three methods ran on one machine, except scene 8, where CEM-MPC
+ran on Narval. Score is the report's final score: (missing + over-excavated
+volume)/required volume + soil outside the spoil zone/required mass. Lower is
+better. Episode time is the episode's own end-to-end time in `mpc.json`.
+
+| Scene | Method | Machine | Missing | Outside spoil (kg) | Score | Refined missing | Refined outside (kg) | Refined score | Episode time (s) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 7 | Heuristic | workstation | 7.8 % | 7.76 | 0.978 | 6.1 % | 5.08 | 0.760 | 2,070 |
+| 7 | Surrogate MPC | workstation | 36.0 % | 6.27 | 0.927 | 30.9 % | 5.52 | 0.810 | 5,929 |
+| 7 | CEM-MPC | workstation | 15.9 % | 6.66 | 0.790 | 13.3 % | 4.71 | 0.573 | 13,670 |
+| 8 | Heuristic | workstation | 10.9 % | 7.34 | 0.932 | 6.1 % | 5.11 | 0.735 | 1,960 |
+| 8 | Surrogate MPC | workstation | 21.8 % | 8.07 | 0.970 | 23.2 % | 6.65 | 0.841 | 5,853 |
+| 8 | CEM-MPC | Narval | 16.8 % | 6.68 | 0.820 | 14.1 % | 4.55 | 0.608 | 13,288 |
+| 9 | Heuristic | Narval | 8.8 % | 7.79 | 0.971 | 5.3 % | 5.03 | 0.742 | 2,041 |
+| 9 | Surrogate MPC | Narval | 41.5 % | 5.71 | 0.941 | 35.2 % | 5.07 | 0.811 | 5,874 |
+| 9 | CEM-MPC | Narval | 15.4 % | 6.73 | 0.787 | 13.1 % | 5.23 | 0.622 | 13,582 |
+
+- No episode met the task, at either setting: 0 of 3 per method, a Wilson
+  95 % interval of 0 to 0.56. Every episode used all 8 cycles.
+  - Soil outside the spoil zone (5.7 to 8.1 kg against 1.13 kg) and bottom
+    coverage (0.20 to 0.72 against 0.9) fail in all 9.
+  - The heuristic leaves less than the 10 % missing-volume limit on scenes 7
+    and 9, but over-excavates on all three scenes.
+- CEM-MPC has the lowest score on every scene, at both settings. Against the
+  heuristic, paired by scene:
+  - CEM-MPC leaves 6.9 percentage points more volume (bootstrap 95 % 5.9 to
+    8.1) and 0.94 kg less soil outside the spoil zone (-1.09 to -0.66);
+  - surrogate MPC leaves 23.9 points more volume (10.9 to 32.7) and 0.95 kg
+    less soil outside (-2.08 to +0.73).
+
+  A bootstrap over three scenes has only ten distinct resamples, so these
+  intervals are rough.
+- Surrogate MPC stalled on all three scenes, as in the scene 42 pilot. Its
+  remaining volume rose from 0.40 to 0.45 after cycle 1 or 2 to 0.55 to 0.62
+  by cycle 6 or 7, with dips of 0.07 to 0.08 on the way. It fell to 0.22 to
+  0.42 only at the end: in the last cycle on scenes 7 and 9, in the last two
+  on scene 8.
+  - The learned model ranks its own shortlists no better than chance. Its
+    best-predicted plan was the verified best in 5 of 24 gradient shortlists
+    (8.5 expected by chance) and 3 of 24 model-CEM shortlists (8.0 expected).
+  - Its predictions are optimistic: verified merit exceeds predicted merit by
+    0.039 for gradient and 0.028 for model CEM, on average.
+- Replanning changes the plan. In all 21 compared decisions of each MPC
+  method, the executed action moved at least one parameter by more than 5 %
+  of its range from the previous decision's second cycle.
+- Estimated pump energy (assumed hydraulic model) is 35.5 to 36.6 kJ per
+  episode: CEM-MPC 35.5 to 35.6, surrogate MPC 35.6 to 36.0, heuristic 36.4
+  to 36.6. The report pairs cost only over successes, so it has no paired
+  energy or wall-time difference.
+- Time per episode is about 2,000 s for the heuristic, 5,900 s for surrogate
+  MPC and 13,300 to 13,700 s for CEM-MPC. Median decision latency is 0.26 s
+  (Narval) and 0.41 s (workstation) for the heuristic, 512 and 513 s for
+  surrogate MPC, and 1,517 and 1,546 s for CEM-MPC.
+
+Refined re-execution (30 mm grid, 10 mm particles, 2.5 ms coupling, 100
+iterations, one world) of the same actions:
+
+- All 9 stay feasible, and none meets the task.
+- Every score is lower at the refined setting, by 0.12 to 0.23. Soil outside
+  the spoil zone is 0.65 to 2.76 kg lower, 87 % of the total fall, but only
+  43 to 56 % of it for surrogate MPC on scenes 7 and 9.
+  Neither setting is a converged reference: the Batch 6 grid uncertainty is
+  as large as the tolerance.
+- CEM-MPC stays first on all three scenes. The heuristic and surrogate MPC,
+  whose scores are close, swap places on scenes 7 and 9. The report counts
+  this as an order change on 2 of 3 scenes.
+
+Provenance:
+
+- Episodes after the first record changed source hashes, for the edits
+  described above (`mpc.py`, `planning.py`, `study.py` and `surrogate.py`).
+  Episodes 6 to 9 add `cli.py` and `recording.py`, for the worker mode.
+- The Narval jobs ran the Python source of commit 4a8f12d (all recorded
+  hashes match it). The
+  recording re-executions there replayed the saved actions of the scene 42
+  pilots, which ran before the study and its edits, and of the scene 7
+  episodes, run on the workstation.
+  - All six end with the same soil masses (difference 0) and the same
+    missing and over-excavated volumes to the last bits of a float64 sum (at most 2.2e-19 m^3 on a
+    required 7.1e-3 m^3).
+  - `identical` asks for exact zeros, so it reads true only for the scene 42
+    CEM-MPC episode.
+
+  So the physics and measurement of a given action sequence did not change
+  with the edits or the machine, to that precision. The planners were not
+  re-run; that the planner edits leave the chosen actions unchanged rests on
+  reading their diff.
+- Every surrogate episode that records the ensemble file's hash records the
+  same one. The scene 7 episode predates that field.
+
+Figures, all from saved data:
+
+- `results/earth_hole/study/study.png`;
+- `study_progress.png`;
+- `study_prediction.png`;
+- `study_sections.png`, the settled sections through the hole centre, which
+  show a berm 4.5 to 6.7 cm high on the machine side of every hole, inside
+  the allowed edge (largest rise of the x section between the hole and that
+  edge).
+
+Videos, one per episode, all eight cycles:
+
+- the three scene 42 pilots, re-executed;
+- the three scene 7 episodes, re-executed;
+- the frozen heuristic episode.
+
+They were rendered on Narval's A100 through EGL. A late frame of each was
+inspected, and every one shows the machine, soil, hole, spoil heap and target
+outlines.
 
 #### Throughput benchmark
 
@@ -2531,3 +2689,44 @@ buy more candidates per batch, not more simulation per second. The collection us
 the planners use 6, the pilot setting chosen before this benchmark. Six worlds were not
 measured; they lie between 0.37 at 4 and 0.50 at 8. No profiler was run, and no FLOPS figure
 is claimed.
+
+### Batch 13: recordings, figures and final handoff (done)
+
+New: `artifacts.py` (`validate --check artifacts`), `study.settled_surfaces` and
+`study.plot_sections` (`study_sections.png` in the study report), `scripts/narval/check.sbatch`, and
+the render step in `scripts/narval/worker.sh`.
+
+```bash
+.venv/bin/python -m newton_demo.earth_hole.cli study --report-only --output results/earth_hole/study
+.venv/bin/python -m newton_demo.earth_hole.cli validate --check artifacts --document earth_hole_report.md --output results/earth_hole/artifacts
+.venv/bin/python -m pytest -q
+```
+
+- Videos: seven whole episodes, all eight cycles each, rendered on Narval A100s through EGL:
+  the three scene 42 pilots, the three scene 7 study episodes (re-executed with particle
+  snapshots) and the frozen heuristic episode. The rule, fixed before the study results: the pilot
+  scene and the first study scene, every method. All are failures, as every episode is. They share
+  one fixed camera and frame rate and draw the reference and actual lip paths and the target outlines.
+  A late frame of each was inspected.
+- Artifact check on `earth_hole_report.md`: passed. 33 cited patterns, 62 files, 10 videos decode
+  to their recorded frame counts, and the 6 re-execution videos come from re-executions that
+  reproduce their episodes (largest difference 2.2e-19 m^3).
+- Full suite, run alone on the idle A100 (no other GPU process at the start): 88 passed in
+  1,149 s, exit code 0. It ran the artifact test before its last rewrite. The rewritten test and
+  the study tests pass on the CPU (13 passed).
+- Reviews: two rounds, results under Batch 13 in the task file's review history. The round 1
+  blockers were two overstated sentences in the report and PROGRESS, both corrected.
+- Not done: force and soil-response figures beyond those of earlier batches, a mismatch arm, a
+  timing ablation, held-out soils and shapes, and a related-work refresh beyond the five surveyed
+  works.
+
+Open limits of the whole study, unchanged by this batch:
+
+- No method meets the 1.13 kg outside-spoil limit.
+- The surface check passes only at the resampling floor.
+- The 10 mm grid uncertainty is as large as the tolerance.
+- The matrix is reduced to one family and three scenes.
+- The false-feasible rate is unmeasured.
+- Source files changed mid-study; the edits are listed and their effect checked as above.
+- Episodes 6 to 9 ran on Narval with a separately built environment (same versions, no open3d).
+

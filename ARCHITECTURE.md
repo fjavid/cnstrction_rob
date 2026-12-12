@@ -180,11 +180,15 @@ for recordings, or under overridden settings for a sensitivity check. `study.py`
 manifest one process per episode and builds the paired tables, the per-cycle
 progress figure, the replanning summary (how far each executed action moved
 from the previous decision's plan, also as a fraction of its search range) and
-the surrogate MPC's predicted against verified merit. With `--worker`, several
+the surrogate MPC's predicted against verified merit, and the settled terrain
+sections through the hole centre (`study_sections.png`). With `--worker`, several
 processes (one per GPU, on a cluster) share the study folder. Each takes a task
 by creating its claim file, and the ledger records the host of each episode so
 that timings from different machines are reported apart. `benchmark.py`
-times stepping against the number of worlds. None of these differentiate
+times stepping against the number of worlds. `artifacts.py` (`validate --check
+artifacts`) checks that every results path a report cites exists and that every
+cited video decodes to its recorded frame count; a video of a re-execution must
+also come from one that reproduced its episode. None of these differentiate
 through Newton MPM; gradients are the learned model's.
 
 Invariants of this module:

@@ -464,10 +464,13 @@ horizon confounds and uncharged prefix replay.
 
 ### Batch 12: freeze and run the soil/shape comparison and throughput study
 
-Status: in progress 2026-12-11. Throughput benchmark done; the reduced matrix (round hole, medium soil,
-nominal numerics, scenes 7 to 9, three episode methods, refined re-execution of each) frozen in
-`configs/earth_hole/study.json` and running. Holdouts, mismatch and timing ablations and the third
-setting are out of the reduced scope. Depends on: all methods qualified on pilot cases.
+Status: done 2026-12-12; acceptance not met (no method meets the task). Throughput benchmark done; the
+reduced matrix (round hole, medium soil, nominal numerics, scenes 7 to 9, three episode methods, refined
+re-execution of each) frozen in `configs/earth_hole/study.json` and run: five episodes on the workstation,
+the rest on four Narval A100s. 0 of 9 episodes succeed at either setting; CEM-MPC has the lowest final
+score on every scene; the order of the other two changes on 2 of 3 scenes at the refined setting.
+Holdouts, mismatch and timing ablations and the third setting are out of the reduced scope. Depends on:
+all methods qualified on pilot cases.
 
 Scope: preregistered experiment manifest, 3 soils x 3 shapes x 2 settings x 5 paired
 scene seeds per core method, plus focused holdouts/ablations/refinement.
@@ -503,7 +506,13 @@ surrogate training amortization and throughput timing scope.
 
 ### Batch 13: native recordings, paper-quality figures and final handoff
 
-Status: pending. Depends on: completed, qualified comparison artifacts.
+Status: done 2026-12-12. Settled-section figure in the study report; artifact check
+(`validate --check artifacts`: cited paths, whole decoding, re-execution videos reproduce their
+episodes); whole-episode videos of the scene 42 pilots, the scene 7 episodes and the frozen heuristic
+episode, rendered on Narval; study results in `earth_hole_report.md`, README, ARCHITECTURE, RUNBOOK and
+PROGRESS. Full suite 88 passed. The physics document was checked for stale status text and left unchanged. Not done: force and soil-response
+figures beyond the existing per-batch ones, and a related-work refresh beyond the five surveyed works.
+Depends on: completed, qualified comparison artifacts.
 
 Scope: artifact-based report, reproducible figures/videos, docs and final review.
 
@@ -683,6 +692,23 @@ missing reproduction inputs.
   in the `--worker` help and in PROGRESS. Repaired, and the job time limit raised to 14 h. Evidence:
   22 CPU tests pass in the affected files, and two shell workers with stand-in commands split the
   recording tasks with none run twice.
+- 2026-12-12, Batches 12 and 13 final, rounds 1 and 2. Scope: the study results in the report,
+  PROGRESS, README and RUNBOOK, `artifacts.py`, `plot_sections`, and `scripts/narval/`. Reviewer: fresh
+  Claude sub-agent each round, read-only, CPU only. Round 1 blockers:
+  - the surrogate MPC stall was described as falling only in the last cycle (it also fell in cycle 7 on
+    scene 8);
+  - the recording re-executions were said to show that the source edits and the machine change left
+    episodes unchanged, but they replay fixed actions and do not re-run the planners.
+
+  Repairs: both statements corrected against the per-cycle data and narrowed to the physics and
+  measurement of fixed actions. Suggestions taken: "lowest final score" in place of "best final state",
+  "no better than chance", the node job's rendering limit and the missing input documented, and the
+  artifact check now requires each re-execution video to reproduce its episode. Round 2: no blockers.
+  Taken: a narrower docstring, the frozen heuristic render command, "Python source of 4a8f12d". Not
+  taken: its 88 % and 44 % (the exact split of the final score gives 87.45 % and 43.1 %). Evidence:
+  13 CPU tests in the affected files, the full suite (88 passed, exit 0) and `validate --check
+  artifacts` (33 patterns, 62 files, 10 videos whole, 6 reproduce). Full text:
+  `results/earth_hole/reviews/batch12_13_final_round{1,2}.md`.
 - Future entries must identify scope, reviewer, blockers, repair and validation
   evidence. A clean review can complete a batch; do not manufacture four rounds
   when there are no remaining blockers.
@@ -704,8 +730,7 @@ missing reproduction inputs.
 
 ## Recommended next prompt
 
-Use mvp and execute to implement the target-hole geometry and measurement batch
-in `TASKS/newton_earth_hole.md`, following `SPECS/newton_earth_hole_plan.md`.
-Implement synthetic particle/target validation and the new measurement command,
-run its focused checks, preserve existing tasks/results, update PROGRESS.md and
-obtain a fresh scoped review. Do not start robot or optimization changes yet.
+All thirteen batches are done; no method meets the task. The next step is a new specification, not a
+batch of this plan: use grill to specify a stroke or bucket design that can meet the 1.13 kg disposal
+limit, labelled as a separate physical design with its own data collection, before planners are
+compared again.

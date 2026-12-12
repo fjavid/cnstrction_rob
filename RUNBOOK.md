@@ -313,10 +313,14 @@ done
   --output results/earth_hole/mpc/pilot_42/cem_mpc_recorded/video --record
 
 # Batch 12: the frozen study (one process per episode, resumable), every episode re-executed open loop at the refined
-# setting (one process each), and the tables and figures (study.png, study_progress.png, study_prediction.png) from what has finished
+# setting (one process each), and the tables and figures (study.png, study_progress.png, study_prediction.png,
+# study_sections.png) from what has finished
 .venv/bin/python -m newton_demo.earth_hole.cli study --config configs/earth_hole/study.json --output results/earth_hole/study
 .venv/bin/python -m newton_demo.earth_hole.cli study --refined --output results/earth_hole/study
 .venv/bin/python -m newton_demo.earth_hole.cli study --report-only --output results/earth_hole/study
+
+# Batch 13: every results path that earth_hole_report.md cites exists, and every cited video decodes to its recorded frames
+.venv/bin/python -m newton_demo.earth_hole.cli validate --check artifacts --document earth_hole_report.md --output results/earth_hole/artifacts
 
 # Tests: CPU only, then the GPU checks (two contact runs, one soil cycle, two heuristic cycles, continuation, planner)
 .venv/bin/python -m pytest -q tests/test_earth_hole_target.py tests/test_earth_hole_robot.py tests/test_earth_hole_contact.py tests/test_earth_hole_episode.py tests/test_earth_hole_dig.py tests/test_earth_hole_numerics.py tests/test_earth_hole_planning.py tests/test_earth_hole_surrogate.py tests/test_earth_hole_mpc.py -k "not gpu"
@@ -347,13 +351,32 @@ machines apart, because the same GPU model on another machine has a different
 CPU and file system.
 
 Narval compute nodes have no internet, so the environment is built on a login
-node. Copy the repository without `.venv` and `results`, plus three inputs:
+node. Alliance's Python refuses manylinux wheels from PyPI, and its wheelhouse
+has no Newton or MuJoCo-Warp and Warp only up to 1.14. `setup_env.sh` therefore
+installs `uv` (static binary, checksum checked) and a standard CPython 3.12.3
+into the repository's `.venv`, then the workstation's exact versions from
+`scripts/narval/requirements.txt`. The only package left out is open3d, whose
+wheel needs glibc 2.35 (Narval has 2.34) and which only Newton's examples use.
+Job scripts load no Alliance Python module.
+
+Results are not in git. Copy the three inputs from the workstation:
 `results/earth_hole/study` (manifest, ledger and finished episodes),
 `results/earth_hole/mpc/pilot_42` (recording sources) and
-`results/earth_hole/surrogate/pilot/ensemble.pt` (the learned model).
+`results/earth_hole/surrogate/pilot/ensemble.pt` (the learned model). The
+worker also renders `results/earth_hole/pilot/heuristic_fourth` if it is
+copied. For `check.sbatch`, also copy
+`results/earth_hole/pilot/nominal_40mm/scoop` (`config.json`,
+`trajectory.npz`). A worker renders each recording re-execution with
+`replay --run <source>_recorded --output <source>_recorded/video --record`, the
+command shown above for the workstation, and the frozen heuristic episode with
+`replay --run results/earth_hole/pilot/heuristic_fourth --output
+results/earth_hole/pilot/heuristic_fourth/video --record`. Use the array job when episodes are
+timed: in `node.sbatch` every worker renders through EGL device 0, which may be
+another worker's GPU.
 
 ```bash
 bash scripts/narval/setup_env.sh                                          # login node, once (.venv in the repository)
+sbatch --account=<allocation> scripts/narval/check.sbatch                 # driver, Warp, tests, one GPU cycle, EGL replay
 sbatch --account=<allocation> --array=1-4 scripts/narval/worker.sbatch    # four single-GPU workers
 sbatch --account=<allocation> scripts/narval/node.sbatch                  # or: one job, one node, four GPUs
 # After every worker has finished: the report (reads results only; a plain `study` run would restart unfinished episodes)
