@@ -1,0 +1,7 @@
+{
+  "extends": "pilot.json",
+  "note": "GPU check of the cycle without dumping (R9 of SPECS/newton_earth_hole_v2_plan.md): approach, cut, curl, rest, then the bucket's load is taken out of the simulation. Two worlds dig two strokes each at different swing angles. Scene, soil and numerics are the first study's.",
+  "simulation": {
+    "world_count": 2
+  }
+}

@@ -1997,7 +1997,7 @@ Two-cycle results, from the settled bed (`comparison.json` in each folder):
   two cycles, against the 1.13 kg limit for the whole task.
 - CEM did not improve after its first generation on either scene: the best plan
   is the fifth random sample of generation 0, the same sample on both scenes
-  because the optimizer seed is shared. 18 candidates in a 10-dimensional box
+  because the optimizer seed is shared. 18 candidates in an 8-dimensional box
   are too few to say more than that the heuristic is not easy to beat.
 - Execution in world 0 reproduced the selected plan within 2.1 % of the required
   volume in missing volume, 0.22 kg outside the zone and 0.011 in merit. The
@@ -2730,3 +2730,39 @@ Open limits of the whole study, unchanged by this batch:
 - Source files changed mid-study; the edits are listed and their effect checked as above.
 - Episodes 6 to 9 ran on Narval with a separately built environment (same versions, no open3d).
 
+
+## Second hole design (draft `SPECS/newton_earth_hole_v2_plan.md`, not approved)
+
+### Check of the cycle without dumping, requirement R9 (code written and run on a CPU, 2026-12-13; GPU run not done)
+
+- What changed: `dig.cycle_without_dump` returns the approach, cut and curl of `dig.cycle`, starting at
+  the park pose turned to the previous cycle's swing angle. `Episode.remove_particles` clears the
+  `ACTIVE` flag of chosen soil particles in the model's array and in the MPM solver's two private copies,
+  in place, and parks them 10 m higher. `removal.check_removal` (`validate --check removal`,
+  `configs/earth_hole/removal_check.json`) runs two worlds, two strokes each, with a removal after every
+  stroke. `simulate.soil_checks` takes `removed_mass_kg`, default 0, and leaves that mass out of the
+  gravity term of its momentum balance. `dig.cycle`, the controller and every first-study call are
+  unchanged.
+- Why: the user dropped dumping from the cycle. That halves the simulated time per cycle (8.5 s against
+  17.5 s) and removes the dump area from the bed.
+- Run on this Mac's CPU with Newton 1.8.0, Warp 1.20.0 and MuJoCo-Warp 3.17.0 in a scratch environment:
+  - `tests/test_earth_hole_removal.py`: 2 passed, 1 skipped (the GPU test). Three walled soil columns:
+    with its lower half switched off a column's upper half fell, with its upper half switched off the
+    lower half stayed within 1 mm, and the untouched column stayed within 1 mm.
+  - The hole tests of the changed modules (`dig`, `episode`, `planning`, `mpc`, `continuation`,
+    `contact`): 25 passed. Two tests of `test_earth_hole_episode.py` could not run because the scratch
+    environment has no `imageio_ffmpeg`.
+  - The whole check as a dry run: device `cpu`, one particle per grid cell (8,100 per world), 10 MPM
+    iterations, Python's `-O` flag to skip the assertion that MPM needs CUDA. Not a result, only a test
+    of the code path. Seven of eight checks passed. The eighth, `captured_graph_used`, cannot pass
+    without CUDA. Both strokes in both worlds were feasible and valid. The soil force on the resting
+    bucket equalled the removed weight within 0.001 % (for example 38.09 N for 3.883 kg), and was 0 N
+    after removal. The bed's 99.9th-percentile displacement in the 0.5 s after removal was 1.3 to
+    2.0 mm, against 1.5 to 3.1 mm in the 0.5 s before.
+- Not done: the GPU run at the first study's resolution through the captured CUDA graph
+  (`scripts/narval/removal_check.sbatch`), the GPU test in `tests/test_earth_hole_removal.py`, and
+  saving and restoring the flag arrays in `branching.py` for the planners. No review round yet.
+- Found on the way: `Episode.settle` after a cycle replays the first second of that cycle's approach,
+  so the first study's final settle did not hold the machine at the park pose. In an air run the
+  bucket's lowest corner stayed at 0.53 m, above the 0.26 m bed. The code is unchanged. Details are in
+  the draft specification's concerns.

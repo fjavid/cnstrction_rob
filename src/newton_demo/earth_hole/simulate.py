@@ -136,8 +136,12 @@ def bucket_mask(points, bucket_pose, config):
             & (local[:, 2] >= -height-thick) & (local[:, 2] <= 0))
 
 
-def soil_checks(record, config, world=0):
-    """Whole-cycle physics checks from the monitors of one world; limits are the contact-batch ones."""
+def soil_checks(record, config, world=0, removed_mass_kg=0.):
+    """Whole-cycle physics checks from the monitors of one world; limits are the contact-batch ones.
+
+    `removed_mass_kg` is the soil taken out of the simulation in all worlds before this cycle
+    (`Episode.remove_particles`). Gravity no longer acts on it, so the momentum balance leaves it out.
+    """
     from .contact import momentum_balance
     from .contact_report import LIMITS
     sim = config["simulation"]
@@ -145,7 +149,7 @@ def soil_checks(record, config, world=0):
     mass, peak = record["particle_mass"], series[:, 0].max()
     passage = float(series[:, 3].sum()+series[:, 4].sum())
     below_floor = float((record["floor_event"][world] > 0).sum()*mass)
-    total = mass*record["particles"].shape[1]*record["particles"].shape[0]
+    total = mass*record["particles"].shape[1]*record["particles"].shape[0]-removed_mass_kg
     balance = momentum_balance(record["soil_momentum"], record["collider_impulse"], total, sim["coupling_dt_s"])
     speed = np.linalg.norm(record["particle_velocities"][world], axis=1)
     checks = {"peak_cavity_mass_kg": float(peak), "closed_wall_passage_mass_kg": passage,

@@ -11,7 +11,8 @@ through the preserved explicit partitioned coupling: MPM steps first against the
 current body poses and a contact velocity proxy, and its collider impulses act
 on the bodies as one wrench over exactly one coupling interval. The proxy has
 the previous soil reaction removed with the same effective mass and inertia the
-contact solve uses. Soil particles are never reset, deleted or moved by hand.
+contact solve uses. Soil particles are never reset, deleted or moved by hand,
+except by `Episode.remove_particles`, which the cycle without dumping uses.
 """
 
 import time
@@ -44,8 +45,25 @@ SCALARS = {name: 4*len(FIELDS)+i for i, name in enumerate([
 WIDTH = 4*len(FIELDS)+len(SCALARS)
 
 
+REMOVED_SHIFT_M = 10.       # removed particles are parked this far above where they were
+
+
 def joint_field(history, name):
     return history[..., FIELDS[name]:FIELDS[name]+4]
+
+
+@wp.kernel
+def deactivate(remove: wp.array[int], active: int, shift: wp.vec3, model_flags: wp.array[wp.int32],
+               transfer_flags: wp.array[wp.int32], material_flags: wp.array[wp.int32],
+               q: wp.array[wp.vec3], qd: wp.array[wp.vec3]):
+    """Clear the ACTIVE bit of the marked particles in place, park them and stop them."""
+    i = wp.tid()
+    if remove[i] != 0:
+        model_flags[i] = model_flags[i] & ~active
+        transfer_flags[i] = transfer_flags[i] & ~active
+        material_flags[i] = material_flags[i] & ~active
+        q[i] = q[i]+shift
+        qd[i] = wp.vec3(0.)
 
 
 @wp.kernel
@@ -364,6 +382,32 @@ class Episode:
         return {"positions": self.soil_state.particle_q.numpy().reshape(shape),
                 "velocities": self.soil_state.particle_qd.numpy().reshape(shape),
                 "mass": float(self.soil_model.particle_mass.numpy()[0])}
+
+    def remove_particles(self, mask):
+        """Take soil particles out of the simulation for good. Returns the removed mass per world in kg.
+
+        `mask` is (worlds, particles_per_world) bool. The MPM solver skips a particle whose ACTIVE
+        flag is cleared: it carries no mass to the grid, opens no grid cell and is not moved. The
+        solver reads its own two copies of the flags (`_mpm_model`, private to Newton 1.8.0). The
+        bit is cleared in place in the model's array and in both copies, because the captured
+        graph keeps reading the arrays it was captured with. Removed particles are parked
+        `REMOVED_SHIFT_M` higher, at rest, so that no monitor finds them near the bucket again.
+        """
+        mask = np.asarray(mask, dtype=bool).reshape(self.worlds, self.particles_per_world)
+        copies = self.mpm._mpm_model
+        wp.launch(deactivate, dim=mask.size, inputs=[wp.array(mask.ravel().astype(np.int32), dtype=int, device=self.device),
+            int(newton.ParticleFlags.ACTIVE), wp.vec3(0., 0., REMOVED_SHIFT_M), self.soil_model.particle_flags,
+            copies.particle_flags, copies.material_particle_flags, self.soil_state.particle_q,
+            self.soil_state.particle_qd], device=self.device)
+        return mask.sum(axis=1)*float(self.soil_model.particle_mass.numpy()[0])
+
+    def active_particles(self):
+        """Per world, which particles the MPM solver still simulates, read from its own flags."""
+        active = int(newton.ParticleFlags.ACTIVE)
+        flags = [array.numpy() & active for array in (self.soil_model.particle_flags, self.mpm._mpm_model.particle_flags,
+                                                       self.mpm._mpm_model.material_particle_flags)]
+        assert np.array_equal(flags[0], flags[1]) and np.array_equal(flags[0], flags[2]), "The three flag arrays disagree"
+        return (flags[0] != 0).reshape(self.worlds, self.particles_per_world)
 
     def run_cycle(self, references):
         """Advance one cycle. `references` holds one `motion.build` result per world, all the same length."""

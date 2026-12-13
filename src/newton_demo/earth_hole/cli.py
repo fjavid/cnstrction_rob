@@ -11,7 +11,7 @@ from .config import load_config
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["validate", "diagnose", "simulate", "replay", "sweep", "compare", "collect", "train", "benchmark", "reexecute", "study"])
-    parser.add_argument("--check", choices=["target", "contact", "pilot", "numerics", "soils", "strokes", "continuation", "episodes", "surrogate", "artifacts"], default="target")
+    parser.add_argument("--check", choices=["target", "contact", "pilot", "numerics", "soils", "strokes", "continuation", "episodes", "surrogate", "artifacts", "removal"], default="target")
     parser.add_argument("--stage", choices=["reproduce", "variability", "repair", "sweep", "scenes", "leak", "geometry", "depth", "qualify", "watertight"])
     parser.add_argument("--config", type=Path)
     parser.add_argument("--output", type=Path)
@@ -161,6 +161,9 @@ def main():
     elif args.check == "pilot":
         from .pilot_report import validate_pilot
         result = validate_pilot(args.output)
+    elif args.check == "removal":
+        from .removal import check_removal
+        result = check_removal(config, args.output)     # runs on the GPU: two worlds, two strokes each
     else:
         from .validation import validate_target
         result = validate_target(config, args.output)

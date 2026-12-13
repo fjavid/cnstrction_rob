@@ -734,3 +734,7 @@ All thirteen batches are done; no method meets the task. The next step is a new 
 batch of this plan: use grill to specify a stroke or bucket design that can meet the 1.13 kg disposal
 limit, labelled as a separate physical design with its own data collection, before planners are
 compared again.
+
+A draft of that specification is in `SPECS/newton_earth_hole_v2_plan.md` (2026-12-13). It records a
+changed task rule, a deeper cut range, a bevelled bucket lip and a convolutional learned model. It
+is not approved: answer its open questions with grill first, then use plan.

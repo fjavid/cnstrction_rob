@@ -140,3 +140,16 @@ def cycle(config, action, top_z, durations=(2.5, 3., 3., 3., 2.5, 3.5)):
             {"name": "swing", "duration_s": swing, "points": [carry, [.75, .8, float(park[2]), yaw+.4*(dump_yaw-yaw)], dump[0]]},
             {"name": "dump", "duration_s": dump_time, "dwell_s": 1., "points": dump},
             {"name": "return", "duration_s": back, "dwell_s": .5, "points": [dump[-1], [.9, .7, 0., .5*dump_yaw], park.tolist()]}]
+
+
+def cycle_without_dump(config, action, top_z, start_yaw=0.):
+    """Approach, cut and curl of `cycle`, with no swing, dump or return.
+
+    The cycle starts at the park pose turned to `start_yaw`, where the previous cycle ended, and
+    ends at the park pose turned to the action's yaw with the load in the bucket. The caller then
+    takes the load out of the simulation (`Episode.remove_particles`).
+    """
+    approach, cut, curl = cycle(config, action, top_z)[:3]
+    yaw = float(action["yaw_rad"])
+    approach["points"][0][3], approach["points"][1][3] = float(start_yaw), .5*(start_yaw+yaw)
+    return [approach, cut, curl]

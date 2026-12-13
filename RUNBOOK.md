@@ -393,6 +393,27 @@ paired only within one machine (`CC_CLUSTER`, else the host name). Replay
 reads `EARTH_HOLE_EGL_DEVICE` to choose the EGL device on another machine.
 `scripts/narval/requirements.txt` pins the workstation's exact package versions.
 
+### Check of the cycle without dumping (second hole design, not yet run on a GPU)
+
+Requirement R9 of the draft `SPECS/newton_earth_hole_v2_plan.md`. A cycle is
+approach, cut and curl (`dig.cycle_without_dump`). The bucket's load is then
+taken out of the simulation (`Episode.remove_particles`). The check runs two
+worlds, two strokes each, and writes
+`results/earth_hole_v2/removal_check/removal_check.json`. It needs no copied
+results. `episode.py` changed, so Warp compiles that module again on the first
+run.
+
+```bash
+sbatch --account=<allocation> scripts/narval/removal_check.sbatch   # Narval: CPU tests, the check, a video of world 0
+# Or on a GPU workstation:
+.venv/bin/python -m pytest -q tests/test_earth_hole_removal.py
+.venv/bin/python -m newton_demo.earth_hole.cli validate --check removal \
+  --config configs/earth_hole/removal_check.json --output results/earth_hole_v2/removal_check
+```
+
+The command exits 0 only if every check passes. The checks and their limits
+are in `src/newton_demo/earth_hole/removal.py`.
+
 ## Articulated GPU throughput study
 
 See `earth_throughput_report.md` for the complete protocol, timing scope and

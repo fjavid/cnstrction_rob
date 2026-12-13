@@ -1,0 +1,344 @@
+# PRD: Hole excavation, second design (draft)
+
+Status: draft recorded from the conversation of 2026-12-13. Not approved. The open
+questions at the end must be answered with `grill` before `plan` turns this into
+batches. Style contract: `mvp`.
+
+## Goal
+
+Test again whether a learned differentiable model plans a multi-cycle hole
+excavation with less total compute than direct Newton CEM, after changing four
+things the first hole study (`earth_hole_report.md`) showed were limiting: the
+task rule, the cut depth range, the bucket lip, and the learned model's
+architecture and data.
+
+This is a separate task and a separate physical design. Its results do not
+replace the first hole study and are not compared with it number for number. The
+first study's tolerances, code paths and results stay as reported.
+
+## Motivation
+
+Measured in the first hole study:
+
+- No episode passed (0 of 9). Soil outside the spoil zone was 5.7 to 8.1 kg
+  against a 1.13 kg limit (10 % of the hole's soil).
+- Every single stroke left 3.7 to 6.8 kg of the hole's soil on the rim. The log
+  names the 25 mm front of the bucket's bottom plate as part of the cause. This
+  was never isolated.
+- The search could not put the bucket lip lower than 2 cm above the target bottom
+  (`lip_above_bottom_m` in `configs/earth_hole/search_pilot.json`), and
+  over-excavated volume was penalized. Plans that dug less scored better.
+- From the fifth cycle of an episode on, the learned model's soil map error was no
+  better than predicting no change. It picked the verified best plan of its own
+  shortlist 5 times in 24, where chance gives 8.5.
+- The learned model is a plain MLP on a flattened soil map of 600 cells (60 mm
+  cells), fitted on 254 training transitions.
+
+## User-facing behavior
+
+One new study with its own configs, results directory and report. The three
+planners of the first study run again under the new rules: the terrain-reading
+heuristic, Newton CEM with replanning every cycle, and the learned model with
+replanning every cycle.
+
+## Requirements
+
+### R1. Task rule (decided by the user, 2026-12-13)
+
+- Pass rule: after the bed settles, a cylinder of the specified diameter and
+  depth fits in the hole without touching soil. This replaces the first study's
+  missing-volume limit, bottom coverage limit and bottom height tolerance.
+- Tolerance (the user left this to the draft, 2026-12-13): the hole passes if
+  soil fills at most 2 % of the cylinder's volume. Particles are about 13 mm
+  apart, and a perfectly dug synthetic hole can read 0.9 % filled when its
+  bottom lies on a measurement cell boundary, so zero is not measurable.
+- Planner score: estimated energy plus a penalty that grows with the share of
+  the cylinder's volume still holding soil. A graded penalty gives the search
+  something to follow before the hole passes. The penalty weight is set in the
+  pilot and frozen.
+- Removing more soil than the cylinder is reported and is neither a failure nor
+  a penalty. It costs energy, and energy is the cost to minimize.
+- Dry soil does not hold a vertical wall, so the dug hole is a cone around the
+  cylinder. In the first study's settled sections the far wall runs out about
+  0.2 m for 0.1 m of depth. The soil to remove is therefore about 2 to 3 times
+  the cylinder's volume for a 0.1 m hole and 6 to 8 times for a 0.25 m hole
+  (R8), and the cycle budget must allow for that.
+- Validity limits stay: numerical validity and feasibility of every cycle.
+  These protect the simulation, not the task.
+- No disposal rule and no dumping (user decisions, 2026-12-13). Dumping is
+  treated as a separate problem and is not simulated. A cycle is approach, dig,
+  lift. The soil in the lifted bucket is taken out of the simulation (R9).
+- Known consequence: pushing soil onto the rim costs less energy than lifting
+  it out, so an energy-only cost can favor it. Soil that slides back into the
+  cylinder still fails the pass rule. Soil left on the rim and soil removed in
+  the bucket are both reported.
+
+### R2. Cut depth range
+
+- The search and the heuristic may place the lip below the target bottom.
+- Fact to design around: after a level run the settled ground reads 36 to 49 mm
+  below the lip path (`GROUND_BELOW_LIP_M` in `heuristic.py`). The current range
+  already reaches the specified bottom. A deeper range only helps together with
+  R1.
+- Proposed range for the pilot: lip from 4 cm below to 9 cm above the target
+  bottom, so the settled ground can end up to about 9 cm below the target
+  bottom. Torque limits and tracking decide feasibility as before. The final
+  range is frozen after the pilot.
+- Nothing but soil may limit the bucket's reach inside this range. R7 sets the
+  bed depth for that.
+
+### R3. Bucket lip
+
+- Add a bevelled cutting edge to the front of the bottom plate. The walls stay
+  25 mm thick: thinner walls would have to be resolved by the 40 mm grid and the
+  wall penetration limit is 6.25 mm.
+- The bucket still collides as one watertight surface.
+- First experiment, before anything else: the same single strokes with the blunt
+  and the bevelled lip, measuring the hole's soil left on the rim and the soil
+  removed in the bucket.
+- The wall-crossing and floor-leak checks that qualified the current bucket are
+  repeated for the new one.
+- The bevel is adopted only if it cuts the soil left on the rim by a margin
+  declared before the pilot (open question 2). If it does not, the study keeps
+  the current bucket and says so.
+
+### R4. Learned model architecture
+
+- Input: the soil surface as a 2D height image at the 20 mm measurement grid, as
+  the change from the settled bed, without pooling. The dig parameters are a
+  separate vector.
+- Network: a convolutional encoder and decoder that predicts the image of height
+  change over one cycle. The dig parameters condition the network as a vector,
+  so the output stays differentiable with respect to them.
+- Scalar outputs: estimated energy, three peak torques, soil removed in the
+  bucket, the change in the share of the cylinder holding soil, and
+  feasibility.
+- Three members fitted on bootstrap samples, as now, for the uncertainty penalty.
+- No smoothing of any map used for measurement. Light smoothing of the input
+  image is allowed only if it lowers the held-out error.
+- References it must beat on held-out trajectories: predicting no change, at
+  every cycle index, and the current MLP refitted on the same data.
+- It is used for planning only if it ranks verified shortlists better than
+  chance on pilot episodes.
+
+### R5. Data
+
+- A new collection with the new bucket and depth range. Old transitions are not
+  reused, because the physics differs.
+- Part of the data comes from planner-driven episodes, so that the terrains the
+  planners produce are covered. The first study used only a noisy heuristic and
+  random actions.
+- Cost to plan with: the first study took about 42 s of A100 time per
+  transition (15,871 s for 384 transitions). With the larger bed of R7 and the
+  shorter cycle of R9 the estimate is about 50 s. Size is open question 3.
+
+### R6. Comparison
+
+- Same budget rules, replanning scheme and refined re-execution as the first
+  study, unless an open question changes them.
+- The cycle budget is set per hole from the soil to remove (R8), not fixed at
+  eight. The number of worlds is set from a benchmark on the new bed (R7).
+- The heuristic is adapted to the new rule and bucket, then frozen before the
+  study scenes run.
+
+### R7. Soil bed (user decision, 2026-12-13)
+
+- The bucket must never come near the rigid tray floor under the soil, and
+  nothing but soil may limit its reach.
+- One bed for every simulation: fixed depth, length and width. This replaces
+  the earlier rule `max(1.5 h, 0.4 m)`.
+- Depth: the user gave 0.45 or 0.5 m. The draft takes 0.5 m. With the deepest
+  hole (0.25 m) and the deepest cut of R2 (ground up to 9 cm below the bottom),
+  0.16 m of soil stays under the lowest ground the bucket can leave. The first
+  study left about 0.13 m.
+- The floor is lowered, not the surface raised, so the soil surface and the
+  machine stay at the first study's height.
+- Length and width (the draft's proposal, frozen after the pilot): about 1.6 by
+  1.6 m, against 1.2 by 1.8 m in the first study. The cone of the deepest,
+  widest hole is up to 1.4 m across (R8), and the first study's hole centre is
+  0.5 to 0.6 m from three of the bed's walls. The proposal leaves 0.1 m between
+  that cone and a wall. No dump area is needed (R9).
+- Cost (estimate): about 2.3 times the first study's soil volume, so about
+  555,000 particles per world against 243,000. The world-count benchmark is
+  rerun on the new bed. The first study's throughput stopped growing at 8
+  worlds, so about 3 to 4 worlds are expected here.
+- What one bed buys: worlds simulated together can hold different holes, and
+  the learned model sees one image size, 80 by 80 cells at 20 mm.
+- Check: one stroke at the deepest allowed cut, repeated with the floor lowered,
+  as the first study did. There a floor 0.12 m lower changed the estimated
+  energy by 0.2 % and the peak torques by at most 5 %.
+- The bed is built as now: a jittered lattice of particles filling the box,
+  with the jitter set by the scene seed, then settled under gravity. Only the
+  size of the box changes.
+
+### R8. Hole size range (user decision, 2026-12-13)
+
+- Depth: 0.05 to 0.25 m. The machine stays as in the first study: boom 0.75 m,
+  stick 0.55 m, a bucket 0.25 m wide that carries about 7 kg. The user first
+  asked for 0.2 to 0.6 m and dropped it, because a 0.6 m hole needs about 1,300
+  to 2,100 kg of soil removed and a cone 2.1 to 2.7 m across.
+- Diameter: the user asked for a reasonable range. The draft takes 0.3 to
+  0.4 m. A cylinder narrower than the 0.25 m bucket is cut by a single pass, and
+  a wider one makes the deepest hole's cone too wide for the arm.
+- Because the hole is a cone, the soil to remove grows with about the cube of
+  the depth. With walls running out 1.5 to 2 times the depth, soil at
+  1,600 kg/m3 and a full 7 kg bucket every cycle:
+
+  | Diameter | Depth | Soil to remove | Top of the cone | Dig cycles, at least |
+  | --- | --- | --- | --- | --- |
+  | 0.3 m | 0.05 m | 9 to 10 kg | 0.45 to 0.5 m | 2 |
+  | 0.3 m | 0.10 m (first study) | 26 to 33 kg | 0.6 to 0.7 m | 4 to 5 |
+  | 0.3 m | 0.15 m | 55 to 74 kg | 0.75 to 0.9 m | 8 to 11 |
+  | 0.3 m | 0.20 m | 98 to 137 kg | 0.9 to 1.1 m | 14 to 20 |
+  | 0.3 m | 0.25 m | 158 to 227 kg | 1.05 to 1.3 m | 23 to 33 |
+  | 0.4 m | 0.05 m | 14 to 16 kg | 0.55 to 0.6 m | 2 to 3 |
+  | 0.4 m | 0.25 m | 203 to 281 kg | 1.15 to 1.4 m | 29 to 41 |
+
+- The run-out of 1.5 to 2 times the depth is read from the first study's
+  settled sections of a 0.1 m hole. One heuristic episode on the deepest hole
+  measures it before the bed size and the cycle budgets are frozen.
+- To check in that episode: with the hole centre 0.9 m from the swing axis, the
+  cone of the deepest, widest hole reaches to 0.2 m from the swing axis on the
+  machine's side, where the bed ends at 0.3 m. If the cone meets that wall, the
+  hole moves outward as far as the arm allows or the largest hole shrinks.
+
+### R9. Cycle without dumping (user decision, 2026-12-13)
+
+- A cycle is approach, dig and lift. The swing, dump and return phases of the
+  first study's cycle are dropped. The reference cycle in
+  `configs/earth_hole/air.json` lasts 17.5 s with them and about 9 s without.
+- When the bucket is parked clear of the ground, the soil it holds is taken out
+  of the simulation. Soil that spills during the lift falls back and stays.
+- Rule for "the soil it holds", as coded in
+  `src/newton_demo/earth_hole/removal.py`: after a 1 s rest at the park pose,
+  every particle more than 0.15 m above the settled surface. Only the bucket
+  holds soil that high. The parked bucket's lowest corner is 0.22 m above the
+  surface, and the first study's berms stayed under 0.07 m. This also takes
+  soil heaped above the bucket's rim, which a box test in the bucket frame
+  would leave behind.
+- How, in Newton 1.8.0 (read from the installed package's source, not run): the
+  MPM solver skips every particle whose `ParticleFlags.ACTIVE` bit is cleared.
+  Such a particle carries no mass to the grid, opens no grid cells and is not
+  moved. `SolverImplicitMPM` keeps its own copies of the flags
+  (`_mpm_model.particle_flags` and `_mpm_model.material_particle_flags`), made
+  from `model.particle_flags` on the host. Its public refresh,
+  `notify_model_changed(MODEL_PROPERTIES)`, replaces those arrays, which a
+  captured CUDA graph does not follow. So a small Warp kernel clears the bit in
+  place in the model's array and in both copies. These two attributes are
+  private to Newton and can change between versions.
+- Arrays keep their size, so memory does not shrink. Compute per step falls a
+  little as soil leaves.
+- Run on a CPU, 2026-12-13, Newton 1.8.0 (`tests/test_earth_hole_removal.py`):
+  three walled soil columns in three worlds. With the lower half of one column
+  switched off, its upper half fell. With the upper half of another switched
+  off, its lower half moved less than 1 mm in 0.2 s, as did the untouched third
+  column. So the mechanism works without a captured graph.
+- Still to run on a GPU, before anything else depends on it:
+  `validate --check removal` with `configs/earth_hole/removal_check.json`
+  (`scripts/narval/removal_check.sbatch`). Two worlds dig two strokes each.
+  After every stroke the soil force on the resting bucket must equal the
+  removed weight within 15 %, the force on the emptied bucket must be under
+  2 % of it, the bed must not move more than 1 mm beyond its own drift, the
+  removed particles must stay parked, and every cycle must stay feasible and
+  valid through the captured graph.
+- The momentum check of the first study leaves removed soil out of the gravity
+  term (`simulate.soil_checks`, argument `removed_mass_kg`).
+- Not built yet: the planners save and restore the soil state between
+  candidate plans (`branching.py`). The three flag arrays and the parked
+  positions must be saved and restored with it.
+- Cost (estimate): half the simulated time per cycle and 2.3 times the
+  particles (R7) give about 50 s of A100 time per dig cycle, against 42 s in
+  the first study.
+
+## Non-goals
+
+- No change to the soil model, the MPM numerics, the machine's joints or the
+  controller.
+- No differentiation through Newton.
+- No held-out soils or hole shapes, and no hardware.
+- The first study is not re-scored under the new rule as a headline result.
+
+## Inputs and outputs
+
+New configs, results directory and report, separate from `configs/earth_hole/`
+and `results/earth_hole/`. The existing results stay read-only.
+
+## Edge cases
+
+- A deeper cut that exceeds a torque limit or the tracking limit is infeasible
+  and is counted, not hidden.
+- Loose soil that slides back into the cylinder after the last cycle fails the
+  pass rule, because the rule is measured after the bed settles.
+
+## Compatibility constraints
+
+The first study's commands and tests keep working. Shared code is changed only
+where both studies need the same behavior.
+
+## Testing and validation
+
+- Contact checks for the new bucket surface.
+- A table of single strokes, blunt against bevelled lip.
+- The learned model's held-out checks listed in R4.
+- Numerical sensitivity of every quantity the new rule uses for pass or fail.
+
+## Rollout plan
+
+Batches in this order, each with its own acceptance:
+
+1. Bevelled lip: single-stroke pilot and contact checks.
+2. Task rule, bed depth and depth range in the metrics, the scene, the search box and the heuristic;
+   one heuristic episode.
+3. Data collection.
+4. Convolutional model, checked against the MLP and against no change.
+5. Pilot episodes on one scene with the three planners.
+6. Frozen study and report.
+
+## Open questions
+
+1. Which holes does the study run, and with what planning budget? The deepest
+   hole costs about 3 to 6 times a first-study episode (see the concerns).
+2. What reduction of soil left on the rim makes the bevelled lip worth adopting?
+3. How many GPU hours for data, and on which machines?
+4. Is energy compared across all episodes or only successful ones? The first
+   study compared cost only among successes and had none.
+5. Does the learned model take the cylinder's diameter and depth as inputs, so
+   one model covers every hole, or is it fitted per hole size?
+
+Resolved on 2026-12-13: no disposal rule; the hole may be wider and deeper than
+the cylinder; cylinder tolerance 2 % of its volume with a graded penalty in the
+planner score; hole depth 0.05 to 0.25 m with the first study's machine; one
+fixed bed for every simulation; no dumping, the bucket's soil is taken out of
+the simulation. Proposed by the draft and not yet confirmed: bed 0.5 m deep and
+about 1.6 by 1.6 m, cylinder diameter 0.3 to 0.4 m.
+
+## Concerns recorded while drafting
+
+- Changing the rule after seeing results is only sound because this is a new,
+  separately labelled study.
+- Without a disposal rule and without an over-excavation penalty, the heuristic
+  may win outright. In the first study it already left only 8 to 11 % of the
+  cylinder's volume in place. That would be a valid result, and it would leave
+  little for the planners to show.
+- Cost of the deepest hole. A Newton CEM episode took 3.7 h for 8 cycles in the
+  first study. With about 1.2 times the compute per cycle (R9) and 23 to 41
+  cycles (R8), the same planning budget gives roughly 12 to 22 GPU hours for
+  one episode. With dumping simulated on a 1.6 by 2.8 m bed it would have been
+  40 to 75. Ways to cut it further: fewer candidate plans per decision,
+  replanning every few cycles, or a shallower deepest hole.
+- Found while writing the R9 check, 2026-12-13: `Episode.settle` resets the
+  controller's clock and keeps the last cycle's reference. Called after a
+  cycle, as the first study's final settle of 1.0 s is
+  (`simulate.simulate_heuristic`, `planning.finish`), it replays the first
+  second of that cycle's approach. In an air run on a CPU the lip moved from
+  the park pose (radius 0.62 m, height 0.72 m) to radius 0.805 m, height
+  0.636 m. The bucket's lowest corner stayed at 0.53 m, above the 0.26 m bed,
+  so it did not touch soil. The first study's wording "with the machine
+  parked" is therefore not exact. The code is left as it is, so the first
+  study still reproduces. The second design rests with a hold reference
+  (`removal.rest`).
+- Removing the bucket's soil relies on two private Newton attributes (R9) and
+  has not run on a GPU. If the check fails, the fallback is to keep the dump
+  motion and the larger bed.
+- The bevelled lip is a hypothesis. Part of the soil on the rim is soil the
+  bucket pushes without carrying, which a sharper lip may not change.

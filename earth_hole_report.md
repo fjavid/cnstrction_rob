@@ -99,9 +99,9 @@ One frozen stroke was rerun with one numerical factor changed per case (Batch 6,
 
 | Quantity | Largest change between settings | Target | Resolved |
 | --- | --- | --- | --- |
-| Estimated energy | 1.3 % | 5 % | yes |
+| Estimated energy | 1.3 % | 10 % | yes |
 | Missing volume | 3.4 % of required | 5 % | yes |
-| Over-excavation | 2.6 % of required | 10 % | yes |
+| Over-excavation | 2.6 % of required | 5 % | yes |
 | Peak stick and bucket torque | 14.4 % | 10 % | no |
 | Raised ground | 10 % of required (refined), 21 % (64 per cell) | 5 % | no |
 | Spoil pile volume | 11 % | 5 % | no |
@@ -289,8 +289,9 @@ Remaining required volume after each cycle (% of required):
   so that is not a like-for-like saving.
 
 The final terrain figures (`results/earth_hole/mpc/pilot_42/<method>/final_terrain.png`)
-show the disposal failure directly: a berm up to 0.32 m high on the machine side of
-the hole, inside the allowed ring, made of soil the bucket dragged toward the
+show the disposal failure directly: a berm on the machine side of
+the hole whose crest reaches 0.32 m elevation, about 6.5 cm above the original
+surface at 0.254 m, inside the allowed ring, made of soil the bucket dragged toward the
 machine.
 
 ## Frozen study
