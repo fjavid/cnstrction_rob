@@ -3492,6 +3492,60 @@ staged, committed or pushed.
 
 ### Batch 5: cylinder heuristic episodes, 2026-12-14
 
+**GPU result, shallow hole, 2026-12-14 (Narval job 12358923, one A100, 1 h 45 min,
+exit 0, commit `47dff34`).** Hole 0.3 m by 0.10 m, blunt lip, one world,
+547,200 particles, captured graph. The 121 CPU tests passed on Narval in
+3,471 s. Outputs are in `results/earth_hole_v2/heuristic_shallow_12358923/`.
+Energy is a quasi-static estimate, not measured consumption.
+
+All 16 cycles are feasible with valid physics. The hole did not pass. The
+episode ended on its 16-cycle budget at 5.39 % fill against the 2 % limit.
+
+| Cycle | Fill after (%) | Removed (kg) | Largest tracking error (mm) |
+| ---: | ---: | ---: | ---: |
+| 1 | 39.82 | 7.39 | 26.2 |
+| 2 | 25.37 | 3.91 | 16.7 |
+| 3 | 17.19 | 3.68 | 15.7 |
+| 4 | 12.40 | 2.72 | 14.2 |
+| 5 | 10.03 | 2.17 | 13.7 |
+| 6 | 10.72 | 1.97 | 15.0 |
+| 7 | 9.84 | 1.80 | 12.5 |
+| 8 | 10.47 | 1.90 | 14.8 |
+| 9 | 9.57 | 1.93 | 13.4 |
+| 10 | 8.66 | 2.14 | 13.8 |
+| 11 | 8.19 | 1.78 | 12.5 |
+| 12 | 7.01 | 1.65 | 10.9 |
+| 13 | 5.04 | 1.19 | 11.7 |
+| 14 | 5.23 | 1.54 | 12.9 |
+| 15 | 4.59 | 2.10 | 19.2 |
+| 16 | 5.39 | 1.70 | 9.5 |
+
+Total removed 39.59 kg, against about 11.3 kg of soil in the cylinder at the
+start. Estimated energy 908 J per kg removed. The lowered ground runs 0.246 m
+beyond the cylinder and stays 0.30 m clear of the machine-side wall. At least
+0.300 m of soil stays under the bucket's path.
+
+Diagnosis of the residual, from the saved particles (analysis only, scripts in
+the session scratch folder `diag_shallow/`, not in the repo):
+
+- The 5.39 % is real soil at rest (median speed 0.21 mm/s). A longer rest does
+  not change the reading (drift about 1 mL/s with no consistent sign).
+- The measurement floor on this terrain is 0.2 to 0.8 %.
+- From cycle 7 on, each level cut clears the cylinder to 0.4 to 0.9 %. Then
+  200 to 300 mL falls back in during the curl, within about 1.3 s.
+- About three quarters of the final content is the heap the lip pushes ahead
+  of itself. Every run ends at radius 0.73 to 0.74 m, about 10 mm outside the
+  cylinder's near edge (0.75 m). When the bucket curls away, that heap
+  collapses 31 to 128 mm toward the axis. The other quarter is soil that stood
+  beside the bucket's side walls (the bucket is as wide as the hole). Spill
+  from the bucket is under 0.06 % per stroke.
+- `cylinder_episode.choose_stroke` scores only cylinder soil under the level
+  run, so the run that ends at the near edge wins every time. Runs ending at
+  0.55 to 0.70 m built and lost on score.
+- Not tested: whether a run that ends further toward the machine keeps the
+  heap out. Without the heap the reading would be about 1.35 %, so the margin
+  under 2 % is thin (the side slough alone is 0.7 to 1.3 % per stroke).
+
 The cylinder heuristic repair uses a clipped ground reference and smaller bites
 at depth. Only the cylinder path changes. The first-study heuristic is preserved.
 The shallow and deep cylinders remain 0.3/0.10 m and 0.4/0.25 m in diameter/depth,

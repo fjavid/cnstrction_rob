@@ -222,7 +222,11 @@ Review focus: `dig_step` removes only bucket soil, and the first study's scene i
 
 ### Batch 5: the heuristic under the new rule, one shallow and one deep hole
 
-Status: code written, repaired twice, review round 3 clean. Two GPU jobs submitted 2026-12-14. No GPU run yet. Runs on the blunt lip,
+Status: code written, repaired twice, review round 3 clean. GPU run of the shallow hole done
+2026-12-14 (Narval job 12358923): 16 feasible, valid cycles, not passed, 5.39 % fill at the budget.
+Cause found in the saved particles: the heap pushed ahead of the lip stands just outside the
+cylinder's near edge and collapses into the hole when the bucket curls away (see `PROGRESS.md`).
+The deep hole's job (12358924) is running. No GPU run yet. Runs on the blunt lip,
 before Batch 2's decision. Depends on Batches 3 and 4.
 
 Scope: the terrain-reading heuristic adapted to the cylinder-fit rule and the deeper cut range, run
