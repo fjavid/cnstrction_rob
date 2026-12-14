@@ -74,6 +74,16 @@ def target_overlays(config, initial=None, particle_mass=None):
     """Target outlines for a replay: (name, points, colour). Drawn as lines, never as soil. With the settled
     bed's particles the target sits where the metric puts it (depth below the measured surface)."""
     from .target import make_target
+    if config["target"]["spoil"] is None:
+        surface = config["site"]["floor_z_m"]+config["site"]["bed_height_m"]
+        if initial is not None:
+            from .metrics import cylinder_fill
+            surface = cylinder_fill(initial, initial, np.full(len(initial), float(particle_mass)), config)[0]["target"]["surface_z_m"]
+        bottom = surface-config["target"]["depth_m"]
+        assert bottom >= config["site"]["floor_z_m"]
+        xy = outline(config["target"]["footprint"])
+        return [(name, np.c_[xy, np.full(len(xy), z+.004)], color) for name, z, color in
+                [("/target_bottom", bottom, (.2, .85, .3)), ("/target_top", surface, (.95, .85, .15))]]
     if initial is None:
         target = make_target(config, config["site"]["floor_z_m"]+config["site"]["bed_height_m"])
     else:

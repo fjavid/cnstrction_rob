@@ -393,7 +393,8 @@ class Episode:
         graph keeps reading the arrays it was captured with. Removed particles are parked
         `REMOVED_SHIFT_M` higher, at rest, so that no monitor finds them near the bucket again.
         """
-        mask = np.asarray(mask, dtype=bool).reshape(self.worlds, self.particles_per_world)
+        mask = np.asarray(mask, dtype=bool).reshape(self.worlds, self.particles_per_world).copy()
+        mask &= self.active_particles()
         copies = self.mpm._mpm_model
         wp.launch(deactivate, dim=mask.size, inputs=[wp.array(mask.ravel().astype(np.int32), dtype=int, device=self.device),
             int(newton.ParticleFlags.ACTIVE), wp.vec3(0., 0., REMOVED_SHIFT_M), self.soil_model.particle_flags,

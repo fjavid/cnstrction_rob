@@ -1,0 +1,22 @@
+{
+  "extends": "../earth_hole/pilot.json",
+  "note": "Second study: fixed 1.6 x 1.6 x 0.5 m bed. The surface stays at z=0.26 m and the machine-side wall at x=-0.5 m. Blunt bucket pending the separate lip decision. No dump or disposal rule.",
+  "site": {
+    "bounds_xy_m": [[-0.5, 1.1], [-0.8, 0.8]],
+    "floor_z_m": -0.24,
+    "bed_height_m": 0.5,
+    "wall_height_m": 0.5
+  },
+  "metric": {"height_m": 1.04},
+  "target": {
+    "depth_m": 0.25,
+    "spoil": null,
+    "bottom_margin_m": null,
+    "top_margin_m": null,
+    "overdepth_m": null
+  },
+  "tolerances": {"cylinder_fill_fraction": 0.02},
+  "simulation": {"world_count": 1, "cells_per_world": 65536},
+  "visualization": {"record_particles": false},
+  "benchmark": {"dig_step": true}
+}

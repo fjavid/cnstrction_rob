@@ -150,7 +150,7 @@ def make_machine(config, initial_q, device, statics=()):
     size = arm["chassis_size_m"]
     template.add_shape_box(-1, xform=wp.transform([axis_x-.1, axis_y, size[2]/2], wp.quat_identity()),
                            hx=size[0]/2, hy=size[1]/2, hz=size[2]/2, cfg=shape, color=(.22, .25, .28))
-    template.add_ground_plane(cfg=shape)
+    template.add_ground_plane(height=config["site"]["floor_z_m"], cfg=shape)
     for center, half in statics:
         template.add_shape_box(-1, xform=wp.transform(center, wp.quat_identity()), hx=half[0], hy=half[1], hz=half[2],
                                cfg=shape, color=(.4, .43, .45))

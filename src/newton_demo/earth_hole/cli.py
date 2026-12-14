@@ -80,7 +80,7 @@ def main():
     if args.command == "benchmark":
         from .benchmark import benchmark
         counts = tuple(int(n) for n in args.worlds.split(","))
-        result = benchmark(args.output, counts, args.repeats)
+        result = benchmark(args.output, counts, args.repeats, config_path=args.config, overrides=args.override)
         print(json.dumps(result["table"], indent=2))
         return
     if args.command == "train":

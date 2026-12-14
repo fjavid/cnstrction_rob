@@ -109,7 +109,7 @@ def fit_points(samples, count, weights=(1., 1., .15)):
     return np.concatenate([samples[:1], inner, samples[-1:]])
 
 
-def cycle(config, action, top_z, durations=(2.5, 3., 3., 3., 2.5, 3.5)):
+def cycle(config, action, top_z, durations=(2.5, 3., 3., 3., 2.5, 3.5), *, include_dump=True):
     """Phases of one approach, cut, curl, swing, dump and return for a dig action.
 
     `top_z` is the highest ground along the stroke; the lip starts `START_ABOVE_M` above it.
@@ -128,16 +128,18 @@ def cycle(config, action, top_z, durations=(2.5, 3., 3., 3., 2.5, 3.5)):
     out = up[-1]+(3*blend**2-2*blend**3)*(park[:3]-up[-1])
     cut = fit_points(dense[:corner+1], 7)
     curl = fit_points(np.concatenate([dense[corner:], up, out]), 7)
-    spoil = np.asarray(config["target"]["spoil"]["center_xy_m"])-arm["swing_axis_xy_m"]
-    dump_yaw, wrist = float(np.arctan2(spoil[1], spoil[0])), np.array([np.hypot(*spoil)-.02, site["floor_z_m"]+site["bed_height_m"]+.4])
-    dump = [[*map(float, wrist-rotate(np.array([length, height]), pitch)), float(pitch), dump_yaw] for pitch in (park[2], .4, -.4, -1.2)]
     carry = [*park[:3].tolist(), yaw]
     rows = lambda samples, angle: [[*map(float, row), float(angle)] for row in samples]
     approach, cut_time, curl_time, swing, dump_time, back = durations
-    return [{"name": "approach", "duration_s": approach, "points": [park.tolist(), [.9, .62, float(.5*cut[0, 2]), .5*yaw], [*map(float, cut[0]), yaw]]},
+    phases = [{"name": "approach", "duration_s": approach, "points": [park.tolist(), [.9, .62, float(.5*cut[0, 2]), .5*yaw], [*map(float, cut[0]), yaw]]},
             {"name": "cut", "duration_s": cut_time, "points": rows(cut, yaw)},
-            {"name": "curl", "duration_s": curl_time, "points": rows(curl, yaw)},
-            {"name": "swing", "duration_s": swing, "points": [carry, [.75, .8, float(park[2]), yaw+.4*(dump_yaw-yaw)], dump[0]]},
+            {"name": "curl", "duration_s": curl_time, "points": rows(curl, yaw)}]
+    if not include_dump:
+        return phases
+    spoil = np.asarray(config["target"]["spoil"]["center_xy_m"])-arm["swing_axis_xy_m"]
+    dump_yaw, wrist = float(np.arctan2(spoil[1], spoil[0])), np.array([np.hypot(*spoil)-.02, site["floor_z_m"]+site["bed_height_m"]+.4])
+    dump = [[*map(float, wrist-rotate(np.array([length, height]), pitch)), float(pitch), dump_yaw] for pitch in (park[2], .4, -.4, -1.2)]
+    return phases+[{"name": "swing", "duration_s": swing, "points": [carry, [.75, .8, float(park[2]), yaw+.4*(dump_yaw-yaw)], dump[0]]},
             {"name": "dump", "duration_s": dump_time, "dwell_s": 1., "points": dump},
             {"name": "return", "duration_s": back, "dwell_s": .5, "points": [dump[-1], [.9, .7, 0., .5*dump_yaw], park.tolist()]}]
 
@@ -149,7 +151,7 @@ def cycle_without_dump(config, action, top_z, start_yaw=0.):
     ends at the park pose turned to the action's yaw with the load in the bucket. The caller then
     takes the load out of the simulation (`Episode.remove_particles`).
     """
-    approach, cut, curl = cycle(config, action, top_z)[:3]
+    approach, cut, curl = cycle(config, action, top_z, include_dump=False)
     yaw = float(action["yaw_rad"])
     approach["points"][0][3], approach["points"][1][3] = float(start_yaw), .5*(start_yaw+yaw)
     return [approach, cut, curl]

@@ -627,3 +627,125 @@ CuPy CUDA 12 reference tests inside .venv; the installed CPU-only PyTorch is ret
 The main sweep uses graph-enabled 1–256 worlds with graph, CPU-affinity and monitor
 controls. Separate profiles use 1,32,40,48,128 worlds and are excluded from throughput.
 Postprocessing and saved-artifact validation commands are in the report.
+
+## Second hole design: fixed bed and full-cycle benchmark (Batch 4)
+
+The fixed bed config is `configs/earth_hole_v2/scene.json`: 1.6 x 1.6 x 0.5 m,
+floor -0.24 m, nominal surface 0.26 m, 547,200 particles per world. The machine
+and blunt bucket stay fixed. The lip decision is separate. `PROGRESS.md` records
+the floor/bounds audit, the exact lattice and the resource arithmetic.
+
+```bash
+sbatch scripts/narval/bed_benchmark.sbatch
+# Or each step in job order. Each floor case gets a fresh process.
+PYTHONPATH=src python -m newton_demo.earth_hole.bed --check settled \
+  --output results/earth_hole_v2/bed
+PYTHONPATH=src python -m newton_demo.earth_hole.bed --check floor-base \
+  --output results/earth_hole_v2/bed
+PYTHONPATH=src python -m newton_demo.earth_hole.bed --check floor-lowered \
+  --output results/earth_hole_v2/bed
+PYTHONPATH=src python -m newton_demo.earth_hole.bed --check floor \
+  --output results/earth_hole_v2/bed
+PYTHONPATH=src python -m newton_demo.earth_hole.cli benchmark \
+  --config configs/earth_hole_v2/scene.json --worlds 1,2,3,4,6,8 --repeats 3 \
+  --output results/earth_hole_v2/bed/benchmark
+```
+
+Use a new output folder for a changed config/code/protocol. The benchmark
+resumes case files already present. Its per-case JSON files contain the resolved
+config. `benchmark.json` is updated after each case and records failures, total
+seconds per cycle per world, stepping rates, and Warp GPU pool high-water GB.
+The chosen count is the smallest within 5% of the best median total cycle cost.
+Selection requires a complete CUDA-graph run with every world in every row
+feasible and valid physics. The total includes copies, removal and metrics.
+The stepping rate excludes them. Setup and initial settling are separate.
+The no-dump benchmark is 10.5 simulated seconds (8.5 + 1 + 1). The first study's
+config-free `benchmark` command still times its original 5.5 s approach/cut.
+
+`settled.json` retains all raw first-study soil checks. Static momentum is
+also checked against all collider impulse, since a resting empty arm has zero
+soil impulse. The original 1% limit is used.
+
+The floor check prepares already lowered ground. A level plate pushed down
+vertically intruded 0.315 m into uncut soil and held the boom at its 2400 Nm
+limit for about 30% of the CPU dig. That path has been removed. The normal
+35-degree entry cannot reach the deepest cut from untouched soil.
+
+After settling, the base case measures its original surface and freezes a box:
+x = [-0.39, 1.10] m, y = [-0.45, 0.45] m, z = [surface - 0.20, surface + 0.10] m.
+`Episode.remove_particles` takes out particles in that box. The lower case uses
+the same saved bounds. Each rests in 1 s holds until the active soil's p99 speed
+is at most 0.02 m/s, with a 10 s limit. Slumping is allowed. Ground is measured
+on the existing 20 mm grid across the bucket width plus wall thickness, from
+radius 0.61 to 1.64 m. The profile uses the highest supported ground across
+that strip. The base case builds `dig.cycle_without_dump` from that measurement,
+with end radius 0.81 m, run 0.23 m and requested lip depth 0.29 m below the
+original surface. The lower case reuses the exact saved reference.
+
+`floor_preparation.json` saves the bounds and base profile. `floor_reference.npz`
+saves the reference. `floor_base.json` and `floor_lowered.json` are written when
+each case ends. They report pit mass, rest speeds, the measured ground profile,
+plate intrusion, tracking, torque saturation, energy, physics and the lowest
+reference and actual bucket outline above the floor. Each stroke uses
+`removal.dig_step`, including two 1 s holds. Plate intrusion is checked against
+5 mm before running, including under `python -O`.
+
+`--check floor` only reads the case files and writes `floor_check.json`. It
+reports signed energy and each peak-torque change. A valid comparison requires
+quiet prepared soil, feasible strokes, valid physics and a maximum pointwise
+ground difference of at most 5 mm. GPU qualification also requires captured
+graphs. Energy is a quasi-static estimate, not measured consumption.
+
+Newton 1.8.0 requires `check_sparse_grid_rebuild_status()` after graph replay.
+`bed.py` checks after settling, rests and the dig step. `benchmark.measure`
+checks after its dig step. Newton retains failures until reset and raises on a
+capacity or topology failure. The call synchronizes when it reads a status
+buffer. The CPU behavior is recorded in `PROGRESS.md`.
+
+The job runs CPU tests, the settled-bed check, the two floor processes, the
+floor report, then the benchmark. A timeout during benchmark repeats leaves
+the floor result intact. Every later step still runs after a failure. The final
+nonzero status is saved in `exit_code.txt`. The job installs nothing and needs
+no copied results.
+
+The time estimate uses 36.02963 wall seconds per simulated second at eight
+worlds. The benchmark costs 72 x 11.1 x 36.02963 / 8 = 3599.36 s. Each floor
+case allows 0.6 + 10 + 10.5 = 21.1 simulated seconds. Scaling the lower bed by
+47/38 particles gives 212.56 s for the pair. The settled check adds 7.21 s.
+With 2.5 times that total and 1200 s for tests/compilation, the estimate is
+10747.82 s, or 179.13 min. The request stays three hours. These are estimates.
+GPU memory is estimated at 8.11 GB for eight worlds. This is not a bound.
+
+CPU code-path checks use `python -O`, `simulation.device="cpu"`, 0.04 m
+particle spacing and 10 MPM iterations. Add this to the simulation commands:
+
+```bash
+--override '{"simulation":{"device":"cpu","particle_spacing_m":0.04,"mpm_iterations":10}}'
+```
+
+Use one world for the bed/floor, `--worlds 1,2 --repeats 1` for the benchmark,
+and a scratch output folder. These are code-path tests, not GPU qualification
+or timing results. The final floor report cannot pass GPU qualification on CPU.
+The benchmark records CPU memory as null and chooses no GPU world count.
+
+`removal.dig_step` uses 1 s holds before and after removal and returns records,
+per-world metrics/checks and removed mass. Its `removed` argument is updated in
+place. The original surface reading is frozen before pit removal. Pass the pit
+mask into the dig step so that its mass accounting excludes all removed soil.
+The legacy `validate --check removal` keeps its three 0.5 s holds and world-0
+reference surface. `REST_S` and `rest`'s default remain 0.5 s for the frozen lip
+pilot too. Repeating a particle-removal mask removes zero further mass. The
+removal diagnostic also caps its p99.9 bed displacement at 1 mm absolutely.
+
+The requested six-file CPU pytest run gives 67 passed, 3 CUDA skips and the
+known HEAD robot energy-sum failure (2.50349785e-7 J). A separate focused run
+passes 3 tests, including the added ground-difference rejection check. All ten
+bed tests pass across these runs. The shell stub passes all-success and six
+injected-failure cases. The CPU floor measurements are in `PROGRESS.md`.
+
+The two CPU pit strokes are feasible with valid combined physics and 0 mm
+plate intrusion. Their ground profiles differ by 16.379 mm, above the 5 mm
+gate, so `floor_check.json` reports `valid_comparison=false`. The +0.136%
+estimated-energy change is a code-path measurement. It does not establish
+floor independence. The case commands exit 0; the report exits 1. Full-resolution
+GPU ground agreement, physics, memory and timing remain unverified.

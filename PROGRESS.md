@@ -3119,3 +3119,270 @@ cycles under the new rule.
 `imageio_ffmpeg` is unavailable, so no MP4 was rendered. The arrays used in
 later comparisons are copied or reduced before the CPU solver can reuse their
 live buffers.
+
+### Batch 4: fixed deeper bed and benchmark, 2026-12-13
+
+Implemented locally; GPU qualification and measured world-count selection remain
+pending. No remote machine was contacted. The frozen bevelled-lip work above is
+unchanged. The new scene uses the blunt bucket until that separate decision.
+
+`configs/earth_hole_v2/scene.json` extends the first study's pilot. Its box is
+x = [-0.5, 1.1], y = [-0.8, 0.8], z = [-0.24, 0.26] m. The existing jittered
+lattice rounds each axis: 120 x 120 x 38 = **547,200 particles per world**,
+2,048 kg total. Actual lattice spacings are 13.333333, 13.333333 and
+13.157895 mm; the requested spacing remains 13.3333 mm. The 20 mm metric
+image is 80 x 80. Wall height is 0.5 m and metric height is 1.04 m, keeping
+their tops at 0.26 and 0.8 m. Sparse-cell capacity is 65,536 per world so the
+larger bed and its 0.62 m floor-check variant have room for the grid support.
+This changes allocation capacity, not grid spacing, steps or solver iterations.
+
+Floor and old-bound assumptions inspected:
+
+- `scene.make_machine` had a rigid ground plane at zero even when the MPM
+  floor slab was lower. Its plane now follows `site.floor_z_m`. The zero-floor
+  first-study model is unchanged; the second study's bucket can reach below zero.
+- `scene.site_walls` and `scene.soil_points` already use the site floor and
+  bounds. No changes to these functions or the lip collider code were needed.
+- `Episode.record` already converts the site floor to `monitor_floor`'s
+  origin-relative threshold: z < floor - half an MPM cell. `soil_checks`
+  uses these events, not z < 0. Tests exercise particles on both sides of -0.26 m.
+- `metrics.make_grid`, `supported_surface`, `cylinder_fill`, `synthetic.lattice`
+  and `motion.build` already use the configured floor/bounds. No edits. The
+  metric height is measured from the floor, hence the new config's 1.04 m.
+- `target.make_target` already checks the configured floor clearance and
+  bounds. Its inherited spoil zone at y = 0.85 m would leave this bed. The
+  new scene has no spoil/envelope; the new paths use the cylinder metric.
+- `dig.cycle_without_dump` previously built unused dump phases and therefore
+  required that old spoil zone. `dig.cycle` can now stop after curl; the full
+  cycle still defaults to its original phases, with identical reference values.
+- `recording.target_overlays` previously required the legacy spoil/envelope.
+  For a cylinder-only config it now draws the cylinder bottom and top at the
+  measured surface. Legacy overlays are unchanged.
+- The zero-floor material fixtures in `soils.py`, the preserved 3R contact
+  diagnostic and its translated `deepened` fixture, and the first study's fixed
+  `numerics.deep_bed` case are separate experiments. None supplies the new bed;
+  they were left alone.
+
+`removal.dig_step(episode, references, removed)` runs the supplied no-dump
+reference, holds 1 s, removes every active particle above its world's original
+settled surface plus 0.15 m, then holds another 1 s. It updates the cumulative
+mask and returns copied records, per-world motion/physics summaries and newly
+removed kg. Energy includes both holds and is a quasi-static estimate, not
+measured consumption. Copying the records prevents subsequent CPU steps from
+overwriting them. `Episode.remove_particles` intersects a copied mask with
+the active flags, so repeating a removal neither recounts nor moves the soil.
+
+`check_removal` uses this same function with explicit 0.5 s spill, drift and
+post-removal holds. `REST_S`, `rest`'s default, the yaw sequence, reference
+surface, actions and published force/displacement windows remain unchanged.
+Its bed-motion check now also caps the 99.9th percentile at 1 mm absolutely,
+beside the existing drift + 1 mm limit. The earlier GPU readings (0.23–0.48 mm)
+meet that cap, but the refactored check has not been rerun on a GPU. Raw rest
+momentum readings now subtract cumulative removed mass; their zero-arm-impulse
+denominator remains excluded from rest validity, as before.
+
+`benchmark.py` accepts a config through the existing CLI and uses
+`benchmark.dig_step=true` to time an 8.5 s stroke plus two 1 s holds and removal.
+It reports synchronized stepping, total dig-step wall time including copies,
+removal and metrics, and Warp GPU memory pool high-water bytes for every count.
+Setup, initial settling and reference/surface preparation are excluded. Each
+case and the running table are saved before the next process starts. Failed
+cases are recorded and cause a nonzero final exit. The chosen count is the
+smallest within 5% of the best median total seconds per cycle per world, only
+after all requested CUDA-graph cases complete with every world feasible and valid physics. CPU runs cannot select a GPU
+world count. Without a config the first study still times its original 5.5 s
+approach/cut from `configs/earth_hole/numerics.json`.
+
+`bed.py` checks the settled bed with the existing floor, wall, finite-state and
+speed limits. A static bed has no arm impulse, so its gravity residual uses all
+collider impulse and the existing 1% limit; the raw `soil_checks` reading is
+retained. Its surface limit is one 20 mm measurement cell from the first
+study's nominal 0.26 m top. The floor check lowers only the floor by 0.12 m,
+adds soil/wall/grid height below, and repeats exactly the same reference.
+It writes each case immediately and reports signed estimated-energy and peak
+torque changes for swing, boom, stick and bucket. No new percentage-change
+acceptance threshold is invented; infeasible/invalid runs cannot establish
+floor independence.
+
+The floor stroke now uses already lowered ground, as an episode does. The old
+vertical entry pushed a level plate 0.315 m into uncut soil, against the 5 mm
+plate limit. In its CPU code-path test the boom stayed at 2400 Nm for about
+30% of the dig and the entry missed by about 0.17 m. The normal template cannot
+reach a lip 0.29 m below untouched ground. That is why the vertical entry was
+removed, rather than accepted as a floor comparison.
+
+After settling, `bed.floor_case` measures the original surface. The base case
+freezes one box at x = [-0.39, 1.10] m, y = [-0.45, 0.45] m, and
+z = [surface - 0.20, surface + 0.10] m. Both cases use those exact saved bounds
+with `Episode.remove_particles`. Each rests in 1 s holds until active soil's
+p99 speed is at most 0.02 m/s, up to 10 s. The pit sides may slump.
+
+The existing supported-surface measurement gives the highest ground across
+the bucket width plus wall thickness at radii 0.61 to 1.64 m. The base case
+builds `dig.cycle_without_dump` from the maximum of this measured profile,
+with end radius 0.81 m, run 0.23 m and requested lip height 0.29 m below the
+original surface. The lower case reads the same saved reference. Each checks
+plate intrusion against 5 mm before calling `removal.dig_step`. This gate also
+runs with `python -O`. The stroke lasts 8.5 s, with two 1 s removal holds.
+The pit mask is included in the dig step's cumulative removed-mass ledger.
+
+`floor_preparation.json` saves the shared bounds and base ground profile.
+`floor_reference.npz` saves the reference. Each process writes its own
+`floor_base.json` or `floor_lowered.json` when done. These include pit mass,
+rest speeds, ground profile, intrusion, tracking errors, boom saturation,
+energy, all peak torques and reference/actual outline clearances above the floor.
+The separate `--check floor` report reads both results without making an
+Episode. `floor_check.json` reports energy and torque differences. A valid
+comparison needs both strokes feasible with valid physics, quiet prepared
+soil, and at most 5 mm maximum pointwise difference between ground profiles.
+Captured graphs are also required for GPU qualification.
+
+Newton 1.8.0's `solver_implicit_mpm.py` asks callers to check sparse-grid status
+after graph replay (lines 891 and 1863). The status accumulates until reset.
+`check_sparse_grid_rebuild_status()` synchronizes and raises on capacity or
+topology failures. `benchmark.measure` now calls it after `dig_step`. `bed.py`
+also calls it after settling, preparation rests and its dig step. The CPU
+probe has a rebuildable sparse grid, current status [0] and accumulated status
+[0]. The call reads these buffers and returns None without error. It is not a
+no-op on this CPU setup. CUDA replay and overflow detection still need a GPU.
+
+`scripts/narval/bed_benchmark.sbatch` requests one A100, 12 CPUs, 60 GB host RAM,
+allocation `def-mmehride_gpu`, and 3 hours. It runs CPU tests, the settled bed,
+`--check floor-base`, `--check floor-lowered`, the `--check floor` report, then
+three benchmark repeats at 1/2/3/4/6/8 worlds. Floor cases are separate Python
+processes, so no process owns two Episodes with captured graphs. A timeout
+in the benchmark leaves the completed floor result. Every step runs after a
+failure. Any failure leaves a nonzero final exit. Outputs go under
+`results/earth_hole_v2/bed/` as each step ends. Commands are in `RUNBOOK.md`.
+
+Cost estimate, not a measured benchmark: 547200/243000 = 2.251852 times the
+particles. Scaling 16 wall s per simulated s at eight worlds gives 36.02963
+wall s per simulated s, or 47.28889 wall s per 10.5 s cycle per world. The
+counts sum to 24, and three repeats give 72 world-cycles. Including each 0.6 s
+initial settle: 72 x 11.1 x 36.02963 / 8 = 3599.36 s. Each floor case allows
+0.6 + 10 + 10.5 = 21.1 simulated seconds. The lower floor has 676800 particles,
+47/38 times the base count. The pair costs (1 + 47/38) x 21.1 x 36.02963 / 8
+= 212.56 s. The settled-bed check adds 1.6 x 36.02963 / 8 = 7.21 s. A factor
+of 2.5 for lower-count efficiency, host work and setup, plus 1200 s for
+compilation/tests, gives 10747.82 s, or 179.13 min. The request stays 3 hours.
+Linear memory scaling from 3.6 GB gives 1.01/2.03/3.04/4.05/6.08/8.11 GB at
+1/2/3/4/6/8 worlds. These are estimates, not bounds. Actual memory, throughput
+and the world choice await Narval.
+
+The initial implementation validation used the supplied scratch `venv312/bin/python` (Newton 1.8.0,
+Warp 1.20.0), with `PYTHONPATH=src` plus a scratch-only `sitecustomize.py` that
+redirects runtime caches under `scratchpad/codex/b4/`. Bytecode was disabled;
+pytest files, logs, matplotlib caches and all dry-run outputs also stay there.
+Soil processes use `-O`, 40 mm particles, 10 MPM iterations and one/two CPU
+worlds. These runs test code paths, not physical qualification or GPU cost.
+
+The CPU dig removed 40 particles, 4.266666770 kg, only above the original
+surface + 0.15 m. Remaining plus removed mass equals 2048.000049591 kg (the
+float32 model's initial mass). Repeating the mask removed 0 kg and changed no
+positions. Its holds were exactly 1 s each and its full duration 10.5 s.
+The coarse surface estimator reads 0.224080672 m for the new bed and
+0.237714444 m for the first bed at the same coarse settings: a 13.63 mm
+difference, within one 20 mm measurement cell. The configured top is exactly
+0.26 m in both. This comparison does not establish full-resolution surface
+agreement. An initial test incorrectly compared the coarse reading directly
+with the nominal top; that test was corrected to compare the two coarse beds.
+The GPU qualification limit was not relaxed.
+
+The final settled-bed CPU command exits 1: no CUDA graph, surface height outside
+the 20 mm qualification band, and p99 speed 0.03465 m/s against 0.02 m/s. Its
+floor/wall/finite checks pass and its static momentum residual is 1.39e-6
+against 0.01. Those failed checks remain in `settled_final/settled.json`.
+
+Compatibility checks: all first-study config files, the removal-check inputs,
+SPECS/TASKS and frozen lip files retain their starting hashes. The Batch 2
+changes in shared files remain intact; the only extra `scene.py` line moves
+the rigid plane, and the only extra CLI line forwards benchmark config/overrides.
+Batch 2 text remains an exact prefix of both documentation files. The first
+study's air, pilot and removal-check rigid models match HEAD exactly in shape
+transforms/types/scales, masses, centres, inertias, joints and joint transforms.
+Full/no-dump phase definitions match HEAD too. Rebuilding the saved 15-row
+first-study benchmark into scratch produces an identical table. No first-study
+result file was written. The new absolute displacement cap also passes all
+four saved GPU removal rows (0.48034, 0.23166, 0.24097 and 0.30255 mm).
+
+The repair uses the supplied `venv312/bin/python`, `PYTHONPATH=src`, and a
+scratch-only cache redirect. All repair logs, caches, tests and outputs are in
+`scratchpad/codex/b4_fix1/`. No remote machine was contacted. No package was
+installed. The two floor cases use the job's separate `--check floor-base` and
+`--check floor-lowered` commands, with `python -O`, CPU, 40 mm particles and
+10 MPM iterations. The saved base reference also rebuilds with assertions on.
+These are code-path tests. They do not establish GPU floor independence.
+
+The shell control-flow test runs one all-success case and six cases with a
+failure injected at each test/simulation step. Each invokes every later step,
+retains its result files, and exits nonzero when a step fails. The recorded
+order puts both floor cases and their report before the benchmark.
+`job_stub/control_flow.json` retains the seven results.
+
+Repair validation on 2026-12-14: the requested six-file pytest command returns
+67 passed, 3 CUDA skips and the known HEAD robot energy-sum failure in 753.46 s.
+The difference is 2.50349785e-7 J at relative tolerance 1e-9. A focused run
+returns 3 passed, including the additional ground-difference rejection test.
+All ten bed tests pass across these runs. The tests pin the shared pit bounds,
+particle selection, active flags and mass conservation, the floor reference's
+plate intrusion, and world-count selection with an infeasible or invalid row.
+`pytest.log` and `pytest_fast_final.log` retain the outputs.
+
+The four untracked lip-pilot files match `scratchpad/b2_snapshot/` byte for byte.
+All other frozen sources, first-study configs, TASKS and SPECS retain their
+repair-start hashes. Both documentation prefixes, including Batch 2, are
+byte-identical. All 1,988 first-study result files retain their hashes, with no
+additions or removals. Only bed.py, benchmark.py, the bed job, the bed tests and
+the Batch 4 entries of these two documentation files changed in this repair.
+No further edits to the already reviewed scene, episode, dig, removal,
+recording or CLI code were needed.
+
+CPU code-path measurements. Each case ran in a fresh process through the job's
+`--check floor-base` and `--check floor-lowered` commands. The report used
+`--check floor`. The CPU overrides were device `cpu`, 40 mm particles and
+10 MPM iterations. No stroke or solver setting was substituted.
+
+| Quantity | Floor -0.24 m | Floor -0.36 m |
+| --- | ---: | ---: |
+| Pit mass removed (kg) | 405.653343 | 371.801611 |
+| Ground along stroke, maximum z (m) | 0.031393 | 0.046105 |
+| Pit rest (s) | 2 | 2 |
+| Final preparation p99 speed (m/s) | 0.014365 | 0.019675 |
+| Plate intrusion (mm) | 0.000 | 0.000 |
+| Feasible / valid combined physics | True / True | True / True |
+| Peak boom torque (Nm) | 553.198 | 573.104 |
+| Dig samples at boom torque limit (%) | 0.000 | 0.000 |
+| Entry-end tracking error (mm) | 19.578 | 14.751 |
+| Cut-end tracking error (mm) | 8.357 | 6.427 |
+| Estimated energy (J) | 2918.060 | 2922.026 |
+| Lowest reference outline above floor (mm) | 144.284 | 264.284 |
+| Lowest actual outline above floor (mm) | 145.921 | 265.511 |
+
+The entry-end sample is the first sample in the cut phase at or inside
+radius 1.04 m, where the entry ramp reaches the level run. The cut-end
+sample is the 5.5 s phase deadline. Torque-limit share is measured over
+the 8.5 s dig. Energy includes both 1 s holds.
+
+The maximum pointwise ground difference is 16.379 mm
+against the 5 mm gate. `valid_comparison=false`.
+The estimated-energy change is +3.966 J
+(+0.136%). Peak torques change as follows:
+
+| Joint | Base (Nm) | Lower floor (Nm) | Change (Nm) | Change (%) |
+| --- | ---: | ---: | ---: | ---: |
+| Swing | 31.372 | 22.375 | -8.998 | -28.680 |
+| Boom | 553.198 | 573.104 | +19.906 | +3.598 |
+| Stick | 425.986 | 320.647 | -105.339 | -24.728 |
+| Bucket | 153.652 | 134.394 | -19.258 | -12.534 |
+
+CPU command exit codes are base 0, lower 0,
+and report 1. Neither case used a CUDA graph. These numbers
+do not qualify full-resolution floor independence or GPU cost. The saved
+base reference rebuilds with kinematic assertions enabled and 0 mm plate
+intrusion. Pit bounds and the saved reference are identical in both cases.
+
+`bash -n scripts/narval/bed_benchmark.sbatch` and `git diff --check` pass.
+Captured CUDA graphs, full-resolution ground agreement, physical floor
+independence, GPU memory, throughput and the chosen world count remain
+unverified. No departure from the pit repair was needed. Nothing was
+staged, committed or pushed.

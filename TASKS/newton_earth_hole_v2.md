@@ -174,7 +174,8 @@ study's settled states the reading is within 0.5 percentage points of a grid-fre
 
 ### Batch 4: the new bed, with a benchmark
 
-Status: not started. Depends on Batch 1.
+Status: code reviewed, two rounds, the second with no blockers. The GPU job
+(`scripts/narval/bed_benchmark.sbatch`) is the remaining step. Depends on Batch 1.
 
 Scope: the fixed bed of the spec in a new scene config, one dig step shared by everything that
 follows, and the measured cost per cycle.
@@ -194,6 +195,15 @@ Implementation steps:
 3. Run the world-count benchmark on the new bed (1, 2, 3, 4, 6, 8 worlds) with `benchmark.py`, and
    note the GPU memory at each count.
 4. Floor check: one stroke at the deepest allowed cut, repeated with the floor 0.12 m lower.
+   The stroke template cannot reach that depth from untouched ground (the deepest that builds is
+   0.20 m). So both floor cases first remove the same pit, 1.49 by 0.90 by 0.20 m, rest until the
+   soil is quiet, and then run one normal stroke with the lip 0.29 m below the original surface.
+   Both use the identical saved reference. The comparison is valid only if both strokes are
+   feasible with valid physics and the ground under the stroke differs by at most 5 mm.
+   From the second review, for whoever changes this later: the 5 mm limit passes because the pit
+   takes exactly 15 particle layers in both beds. Recheck it if the pit depth, the bed height or
+   the particle spacing changes. The measured strip starts where the slumped pit wall ends
+   (x = -0.20 m); starting it at `END_RADIUS_M - 0.10` would remove that coincidence.
 
 Validation: one Narval job. The settled bed passes the first study's physics checks. A CPU test
 runs `dig_step` on a coarse bed.
@@ -420,6 +430,17 @@ These do not block Batches 2 to 4.
   pass. A pass therefore bounds a leak at roughly 2.5 to 13 % of peak cavity mass, not 1 %. The wedge
   reads 79 to 84 % of a leak and is fine. Open: whether the chamfer may be adopted with this
   coverage stated, and the notes in the code and docs that state it.
+
+- Batch 4, round 1, 2026-12-13, fresh Claude reviewer, code by Codex: blocked on one finding. The
+  floor check pushed a level bucket plate straight down 0.35 m into uncut soil (plate intrusion
+  0.315 m against a 0.005 m limit, boom at its 2,400 Nm limit), so the comparison could not be
+  valid. The new bed, `dig_step`, the benchmark and the job script passed. Fixed by a fresh Codex
+  agent with the pit route.
+- Batch 4, round 2, 2026-12-14, fresh Claude reviewer: no blockers. A full-resolution CPU preview
+  of the floor step through the job's own commands gave two feasible strokes and a valid
+  comparison (ground difference 2.6 mm at most). Preview only, not a GPU result: energy -1.35 %,
+  peak boom torque -12.3 %, peak stick torque -7.9 % with the floor 0.12 m lower. The floor effect
+  on the new bed may be larger than the first study's 0.2 % and 5 %.
 
 ## Final acceptance criteria
 
