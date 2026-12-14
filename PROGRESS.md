@@ -3489,3 +3489,194 @@ Captured CUDA graphs, full-resolution ground agreement, physical floor
 independence, GPU memory, throughput and the chosen world count remain
 unverified. No departure from the pit repair was needed. Nothing was
 staged, committed or pushed.
+
+### Batch 5: cylinder heuristic episodes, 2026-12-14
+
+The cylinder heuristic repair uses a clipped ground reference and smaller bites
+at depth. Only the cylinder path changes. The first-study heuristic is preserved.
+The shallow and deep cylinders remain 0.3/0.10 m and 0.4/0.25 m in diameter/depth,
+centred at [0.1, 0] m. Each episode uses one persistent world and no dumping.
+
+The user confirmed the lip range on 2026-12-14: "from 1 cm under the surface down
+to 4 cm below the bottom, each bite at most 75 mm". This range is no longer
+pending. The lip ceiling is bottom plus 0.09 m shallow and 0.24 m deep. The floor
+is bottom minus 0.04 m. The blunt lip stays after the lip pilot, Narval job
+12335535. The chamfer reduced rim soil by 6.3%, below the required 30%.
+
+#### Ground reference and bite depth
+
+`heuristic.cylinder_actions` clips each cell of the run at the original grade
+before taking its maximum. The run includes both side walls. Spoil heaps 50 to
+75 mm above grade no longer raise the bite reference. Entry and plate checks
+still read those heaps. In the reviewer's full-resolution deep cycle 2, the old
+reference cut 26.9 mm below grade and removed 3.37 kg. Clipping at grade cut
+75 mm and removed 5.98 kg. Tracking was 17.8 mm, cut-deadline error 14.5 mm and
+peak stick torque 512 Nm. That reviewer run was feasible and valid. These are
+prior review measurements, not a rerun of cycle 2 by this repair.
+
+The largest bite now depends on d, original grade minus that clipped reference:
+`np.interp(d, [0.0, 0.12], [0.075, 0.030])`. It is 75 mm at grade, 52.5 mm at
+60 mm depth and 30 mm at 120 mm depth or more. The retry ladder starts there,
+then keeps only the 50, 30 and 10 mm steps below that value. Lower entries retry
+in 20 mm steps while maintaining 10 mm clearance at the first cut point.
+
+The depth-dependent bite comes from two full-resolution CPU points and is
+provisional. Both reviewer probes used a 0.4 m pit floor and 34 degree walls.
+At 0.15 m pit depth, a lip 51.3 mm below the measured pit floor removed 8.43 kg
+but missed the cut deadline: 31.87 mm against 30 mm. At 0.20 m, a lip 28.9 mm
+below the measured floor removed 6.92 kg and passed at 22.37 mm. Surface cuts
+of 75 mm gave about 12 to 14 mm deadline error. The two deep points motivate
+the taper; they do not establish a safe envelope for every terrain. Coarse
+probes read 3.1 to 3.6 times lower and cannot qualify this bound.
+
+The 50 mm tracking, 30 mm cut-deadline and 5 mm plate-intrusion limits stay in
+force. Torque limits remain swing/boom/stick/bucket 1500/2400/1500/600 Nm.
+Reach, joint, 25 mm moment-arm, floor and wall gates remain active. An infeasible
+cycle ends the episode with `task_success=false`, even when fill is below 2%.
+
+The chosen buildable run maximizes covered cylinder volume:
+`dx² sum(w * min(max(c, o), max(b + max(c, o) - z + t, 0)))`.
+The sum covers the bucket interior and level run. w is footprint fraction,
+c/o are cylinder surface/occupied heights, b is bottom, z is lip and t is plate
+thickness. This is geometric coverage in cubic metres, not predicted payload.
+The first buildable retry represents each run. Equal scores keep candidate order.
+
+`cylinder_episode.stop_interpretation` reads the recorded rejection counts.
+It calls `no_feasible_stroke` a reach limit only when reach and moment-arm
+rejections together exceed half the attempts. Otherwise it names the dominant
+gate. On the saved review terrains, ceiling and no-predicted-removal rejections
+made up 96 to 99% of attempts. Calling those stops reach limits was misleading.
+`cycle_failed` lists the executed stroke's failures and identifies a limit of
+the heuristic on this machine, not a soil result. Every other stop has a label.
+Each rejected reference, including retries, counts once at its first failed gate.
+
+#### Provisional budgets and job sizes
+
+The shallow budget is 16 cycles. The earlier full-resolution prefix still had
+28.6% fill after 2 cycles, with roughly 4 to 10 percentage points of progress
+per later cycle. The old 4 to 5 cycle estimate was not supported. The deep
+budget is 60 cycles to allow smaller bites at depth. Neither budget has been
+established by a complete full-resolution episode.
+
+The jobs use one A100, one world, 12 CPUs and 60 GB RAM. Narval job 12317451
+measured 77.3 wall seconds per 10.5 s dig step. Initial settling adds 0.6/10.5
+of a step. The episode estimate includes a 1.5 factor for host work and recording.
+
+| Job | Step and settle estimate (s) | With 1.5 factor (s) | Episode cap (s) | Frames | Video estimate / cap (s) | Total request |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Shallow, 16 cycles | 1241.22 | 1861.83 | 2400 | 2608 | 1018.76 / 2400 | 2 h 45 min |
+| Deep, 60 cycles | 4642.42 | 6963.63 | 8400 | 9780 | 3820.34 / 8400 | 6 h 5 min |
+
+The formulas are `(cycles + 0.6/10.5) * 77.3` and
+`cycles * 163 * 51/294 * 547200/243000` for the step and video estimates.
+The measured video rate is 51 s per 294 frames on EGL device 0 at 243000
+particles. Each video cap rounds up twice its estimate. Both replay lines
+now default `EARTH_HOLE_EGL_DEVICE` to 0.
+
+The six older test files took 1402.74 s on Narval, about 2.1 times the Mac.
+The new heuristic file took about 940 s on the Mac. The Narval estimate is
+`1402.74 + 2.1 * 940 = 3376.74 s`. The 4500 s cap adds 33% to that estimate.
+Requests add tests, episode, video and 600 s for reporting and margin:
+shallow `4500 + 2400 + 2400 + 600 = 9900 s`; deep
+`4500 + 8400 + 8400 + 600 = 21900 s` (the episode cap was raised from 7200 s
+after review round 3). Reports precede video and run after an
+episode timeout. Video failure preserves cycle and summary files. Every new
+submission uses an output folder ending in its job id.
+
+#### Repair validation
+
+All new evidence is under
+`/private/tmp/claude-501/-Users-farhad-work-personal-cnstrction-rob/12ca5789-bd36-4f6c-99e4-72e513010395/scratchpad/codex/b5_fix2/`.
+The supplied Python 3.12 environment uses scratch caches. The full-resolution
+cone probes and coarse deep episode use the reviewer's runner with every
+assertion enabled except `Episode`'s CUDA-only guard. `results/` is read-only.
+No remote machine was contacted and no package was installed.
+
+The job's pytest command returned 120 passed, 3 deselected and 1 known HEAD
+failure in 1732.84 s (28 min 52.84 s). All 50 heuristic tests passed. The failure
+is `tests/test_earth_hole_robot.py:166`: actuator energy sum differs by
+2.50349785e-7 J, or 3.08270496e-9 relative, against rtol 1e-9. No energy code
+or tolerance changed. The five new focused cases also passed in 2.43 s.
+The rim-heap regression fails against the pre-repair `cylinder_actions`.
+
+All 64 first-study compatibility cases match fresh `git show HEAD` copies of
+heuristic.py, machine.py and motion.py exactly. They also match both supplied
+reviewer HEAD baselines. Both job scripts pass `bash -n`. All 36 control-flow
+stub cases pass, including test, episode and video timeouts, failure exits,
+fresh job ids and preservation of cycle and summary files.
+
+The optional physical cycle-2 restart was not run. `run_variant.py` reruns
+cycle 1. The saved NPZ files contain particles, removal masks and surfaces,
+not the solver and rigid-body checkpoint needed for an exact restart.
+Rechoosing from the reviewer's saved deep cycle-1 terrain exactly reproduces
+its heap-clipped cycle-2 action, entry, profile, plate intrusion and score.
+This is reference reproduction, not a new physical cycle.
+
+All three full-resolution CPU probes completed in parallel and exited 0.
+They used 547200 particles, 50 MPM iterations, a 0.4 m pit floor and 34 degree
+walls. Every assertion except the CUDA-only guard was enabled. These are
+single-stroke probes, not complete hole episodes. Pit floor below means the
+median supported floor reading used by the reviewer, after preparation and rest.
+Depths and errors are positive downward or in magnitude.
+
+| Pit depth (m) | Lip below original grade (mm) | Lip below measured floor (mm) | Tracking (mm) | Cut deadline (mm) | Peak stick (Nm) | Peak boom (Nm) | Removed (kg) | Feasible / valid |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 0.10 | 138.391 | 33.293 | 26.875 | 12.868 | 504.152 | 491.492 | 7.182222 | True / True |
+| 0.15 | 165.421 | 18.946 | 17.761 | 11.767 | 504.971 | 428.363 | 3.675322 | True / True |
+| 0.20 | 210.830 | 14.219 | 15.098 | 10.006 | 414.075 | 433.620 | 3.200000 | True / True |
+
+Planned plate intrusions were 4.761, 1.684 and 1.916 mm, all below 5 mm.
+Wall times were 3933.99, 3891.13 and 3837.26 s. The 0.15 m probe's deadline
+error fell from the reviewer's 31.87 mm to 11.77 mm, with removal falling from
+8.43 to 3.68 kg. All acceptance limits remain unchanged. These probes do not
+establish a complete full-resolution episode or a general feasible depth envelope.
+
+The coarse deep episode ran to its own stop after 8 of 60 allowed cycles.
+It used 19200 particles at 40 mm spacing and 10 MPM iterations. This is
+code-path evidence only. It does not establish full-resolution feasibility,
+physical run-out or a soil result.
+
+| Cycle | Removed (kg) | Fill (%) | Tracking (mm) | Cut deadline (mm) | Peak stick (Nm) | Peak boom (Nm) | Feasible / valid |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | 6.400000 | 79.185469 | 14.043 | 4.070 | 259.199 | 459.751 | True / True |
+| 2 | 2.986667 | 70.292894 | 6.316 | 3.443 | 155.710 | 417.748 | True / True |
+| 3 | 1.706667 | 64.535668 | 7.703 | 3.928 | 196.018 | 394.666 | True / True |
+| 4 | 4.373333 | 66.131670 | 14.448 | 5.757 | 257.477 | 455.666 | True / True |
+| 5 | 1.280000 | 61.209345 | 10.773 | 7.160 | 289.139 | 394.391 | True / True |
+| 6 | 0.533333 | 58.174922 | 6.565 | 4.457 | 172.996 | 390.499 | True / True |
+| 7 | 0.746667 | 57.706792 | 8.589 | 7.177 | 235.228 | 392.214 | True / True |
+| 8 | 0.533333 | 54.402605 | 10.207 | 8.705 | 279.254 | 424.111 | True / False |
+
+Cycle 8 stopped with `cycle_failed` and exit 1 because physics validity failed
+on `bucket_wall_passage`. Closed-wall passage was 0.106667 kg, or 20.0% of the
+0.533333 kg peak cavity mass, against the unchanged 1% limit. Motion remained
+feasible: tracking was 10.207 mm, cut-deadline error 8.705 mm, peak stick torque
+279.254 Nm and peak boom torque 424.111 Nm. Planned plate intrusion was 0 mm.
+Final fill was 54.402605%; total removal was 18.560000 kg. `task_success=false`.
+No further cycle ran and no limit was relaxed.
+
+All 8 saved states reproduce their cylinder metrics exactly. Cumulative and
+per-cycle removal agree with the masks. Every executed bite satisfies the
+clipped, depth-dependent bound and bottom/search limits. Rebuilt references
+pass the unchanged reach, moment-arm and plate gates.
+
+One wording refinement followed this coarse result. When motion is feasible
+but physics is invalid, `cycle_failed` now says "physically invalid" instead
+of "infeasible". The requested infeasible wording remains for motion failures.
+The focused stop/report tests passed, 2 passed and 48 deselected in 1.41 s.
+A report-only rebuild preserves exit 1, every scalar measurement and the
+failed task status, and reports `bucket_wall_passage` as physically invalid.
+The original terminal artifact retains the wording recorded during execution.
+This refinement changes no physics, action choice or acceptance rule.
+
+`git diff --check` passes. This repair edits only the 9 allowed files. Both
+documentation prefixes are byte-identical to the repair-start copies. Concurrent
+edits to TASKS and SPECS were detected and left intact. They were committed
+externally as 737904d during the run; that commit changes no source. Other
+working-tree edits are outside this repair. This repair did not stage, commit
+or push. Energy remains a quasi-static estimate, not measured consumption.
+
+GPU graphs, GPU memory and episode timing, actual EGL video encoding, and
+complete full-resolution 16/60-cycle episodes remain unverified on this Mac.
+The three successful full-resolution CPU strokes do not establish a general
+feasible envelope. The depth-dependent bite and cycle budgets remain provisional.

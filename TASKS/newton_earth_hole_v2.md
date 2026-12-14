@@ -222,7 +222,7 @@ Review focus: `dig_step` removes only bucket soil, and the first study's scene i
 
 ### Batch 5: the heuristic under the new rule, one shallow and one deep hole
 
-Status: code written and repaired twice, waiting for review round 3. No GPU run yet. Runs on the blunt lip,
+Status: code written, repaired twice, review round 3 clean. Two GPU jobs submitted 2026-12-14. No GPU run yet. Runs on the blunt lip,
 before Batch 2's decision. Depends on Batches 3 and 4.
 
 Scope: the terrain-reading heuristic adapted to the cylinder-fit rule and the deeper cut range, run
@@ -482,6 +482,11 @@ the first study.
   the floor of a 0.20 m pit was feasible (22.4 mm). Repair by a fresh Codex agent: device 0, a
   4,500 s test cap, ground clipped at grade, and a largest bite that falls from 75 mm at grade to
   30 mm at 0.12 m under grade. Budgets raised to 16 cycles (shallow) and 60 (deep).
+- Batch 5, round 3, 2026-12-14, fresh Claude reviewer: no blockers. 120 CPU tests pass. The 20 %
+  wall passage that stopped a coarse test episode was one 40 mm particle out of five; 15
+  full-resolution dig records show zero crossings. Risk carried into the GPU run: the tapered bite
+  is measured from the highest cell along the run, so on dug ground the deep hole may skim
+  (under 1.5 kg per cycle). If the GPU run shows that, change the reference before the taper.
 
 ## Final acceptance criteria
 

@@ -356,7 +356,8 @@ def cylinder_fill(initial_points, final_points, masses, config, removed=None):
     }
     fields = {"grid": grid, "footprint_weights": area,
               "initial_surface": h0, "final_surface": h1, "initial_ratio": ratio0,
-              "final_ratio": ratio1}
+              "final_ratio": ratio1, "cylinder_surface_height": surface_height,
+              "cylinder_occupied_height": occupied_height}
     return metrics, fields
 
 

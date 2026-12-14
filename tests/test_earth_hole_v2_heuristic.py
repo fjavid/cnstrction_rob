@@ -1,0 +1,344 @@
+"""Cylinder heuristic choices, reach, stopping, and the durable episode ledger."""
+
+import copy
+import json
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+
+from newton_demo.common import ROOT, write_json
+from newton_demo.earth_hole import dig, heuristic, motion
+from newton_demo.earth_hole.config import load_config
+from newton_demo.earth_hole.cylinder_episode import (choose_stroke, outline_clearance, report,
+    stop_interpretation, stop_reason, terrain_diagnostics, TEMPLATE_LIMIT)
+from newton_demo.earth_hole.metrics import cylinder_fill
+from newton_demo.earth_hole.synthetic import bed_particles
+
+CONFIG = ROOT/"configs/earth_hole_v2/heuristic_shallow.json"
+DEEP = ROOT/"configs/earth_hole_v2/heuristic_deep.json"
+
+
+@pytest.fixture(scope="module")
+def terrain():
+    config = load_config(CONFIG)
+    initial, masses = bed_particles(config, .02)
+    hole, fields = cylinder_fill(initial, initial, masses, config)
+    return config, initial, masses, hole, fields
+
+
+def test_choices_follow_untouched_half_dug_empty_and_unreachable_cylinders(terrain):
+    config, initial, masses, hole, fields = terrain
+    first, _, reason = choose_stroke(fields, hole, config)
+    assert reason is None and first["action"]["end_radius_m"] >= .78
+    centre = config["target"]["footprint"]["center_xy_m"]
+    radius = np.linalg.norm(initial[:, :2]-centre, axis=1)
+    cleared = (radius <= .18) & (initial[:, 2] > hole["target"]["bottom_z_m"]-.025)
+    half = cleared & (initial[:, 0] > centre[0])
+    remaining, half_fields = cylinder_fill(initial, initial, masses, config, half)
+    second, _, reason = choose_stroke(half_fields, remaining, config)
+    assert reason is None and 0 < remaining["cylinder_fill_fraction"] < 1
+    assert second["action"]["end_radius_m"] < first["action"]["end_radius_m"]
+    empty, empty_fields = cylinder_fill(initial, initial, masses, config, cleared)
+    assert empty["passed"] and stop_reason(empty, True, 2, 8) == "hole_passes"
+    assert heuristic.next_actions(empty_fields, empty["target"], config) == []
+    unreachable = copy.deepcopy(config)
+    unreachable["target"]["footprint"]["center_xy_m"] = [.9, 0.]
+    outside, outside_fields = cylinder_fill(initial, initial, masses, unreachable)
+    chosen, rejected, reason = choose_stroke(outside_fields, outside, unreachable)
+    assert chosen is None and rejected and reason == "no_feasible_stroke"
+
+
+@pytest.mark.parametrize("fill,expected", [(0., "hole_passes"), (.02, "hole_passes"), (.02000001, None)])
+def test_stopping_uses_pass_metric_per_world_and_requires_settled(fill, expected):
+    # The same <= comparison as cylinder_fill. Each call is one world's reading.
+    hole = {"passed": fill <= .02, "cylinder_fill_fraction": fill}
+    assert stop_reason(hole, True, 1, 8) == expected
+    assert stop_reason(hole, False, 1, 8) == "soil_not_settled"
+    assert stop_reason(hole, True, 1, 8, feasible=False) == "cycle_failed"
+    if not hole["passed"]:
+        assert stop_reason(hole, True, 8, 8) == "cycle_budget"
+        assert stop_reason(hole, True, 1, 8, removed_kg=0) == "no_soil_removed"
+
+
+def test_no_predicted_removal_ends_instead_of_running_an_air_stroke(terrain, monkeypatch):
+    config, _, _, hole, fields = terrain
+    action = dict(yaw_rad=0., end_radius_m=.8, run_m=.25, bottom_z_m=.5)
+    monkeypatch.setattr(heuristic, "next_actions", lambda *args: [(action, .26, np.array([[.5, .26], [1.5, .26]]))])
+    chosen, rejected, reason = choose_stroke(fields, hole, config)
+    assert chosen is None and reason == "no_removable_soil"
+    assert rejected[0]["reason"] == "no_predicted_removal"
+
+
+def assert_bounded_choice(chosen, fields, hole, config):
+    action = chosen["action"]
+    grid = fields["grid"]
+    x, y = [grid["lo"][a]+(np.arange(grid["shape"][a])+.5)*grid["spacing"] for a in (0, 1)]
+    arm = config["excavator"]
+    wide = dict(config, excavator=dict(arm, bucket_size_m=[arm["bucket_size_m"][0],
+        arm["bucket_size_m"][1]+2*arm["wall_thickness_m"], arm["bucket_size_m"][2]]))
+    band, along = heuristic.strip({"weights": {"x": x, "y": y}}, action["yaw_rad"], wide)
+    run = band & (along >= action["end_radius_m"]) & (along <= action["end_radius_m"]+action["run_m"])
+    grade = hole["target"]["surface_z_m"]
+    highest = np.minimum(fields["final_surface"][run], grade).max()
+    bound = np.interp(grade-highest, [0., .12], [.075, .030])
+    assert action["bottom_z_m"] >= highest-bound-1e-12
+    assert hole["target"]["bottom_z_m"]-.04-1e-12 <= action["bottom_z_m"]
+    assert action["bottom_z_m"] <= hole["target"]["bottom_z_m"]+config["search"]["lip_above_bottom_m"][1]+1e-12
+    reference = chosen["reference"]
+    cut0 = reference["pose"][reference["deadline_steps"][0]]
+    profile = np.array(chosen["ground_profile_m"])
+    assert cut0[1] >= np.interp(cut0[0], profile[:, 0], profile[:, 1])+.01-1e-12
+    assert chosen["planned_plate_intrusion_m"] <= dig.PLATE_INTRUSION_LIMIT_M
+    assert outline_clearance(reference["pose"], config)["clear"]
+    assert chosen["built_candidates"] > 0
+
+
+@pytest.mark.parametrize("path", [CONFIG, DEEP])
+def test_untouched_bite_is_not_forced_down_by_search_ceiling(path):
+    config = load_config(path)
+    initial, masses = bed_particles(config, .02)
+    hole, fields = cylinder_fill(initial, initial, masses, config)
+    chosen, _, reason = choose_stroke(fields, hole, config)
+    assert reason is None
+    assert chosen["action"]["bottom_z_m"] == pytest.approx(hole["target"]["surface_z_m"]-.075)
+    assert_bounded_choice(chosen, fields, hole, config)
+
+
+@pytest.fixture(scope="module", params=[.3, .4])
+def cone_base(request):
+    # Test both diameters while there is still soil down to the deepest bottom.
+    config = load_config(DEEP, {"target": {"footprint": {"size_m": [request.param]*2}}})
+    initial, masses = bed_particles(config, .02)
+    hole, fields = cylinder_fill(initial, initial, masses, config)
+    return config, hole, fields
+
+
+def test_rim_heap_does_not_raise_bite_reference_but_remains_in_clearance_profile(terrain):
+    config, _, _, hole, flat = terrain
+    grid = flat["grid"]
+    x, y = [grid["lo"][a]+(np.arange(grid["shape"][a])+.5)*grid["spacing"] for a in (0, 1)]
+    rim = (x[:, None] >= -.05) & (x[:, None] <= .25) & (np.abs(y[None, :]) >= .09) & (np.abs(y[None, :]) <= .13)
+    surface = flat["final_surface"].copy()
+    grade = hole["target"]["surface_z_m"]
+    surface[rim] = grade+.075
+    action, _, profile = heuristic.cylinder_actions(dict(flat, final_surface=surface), hole["target"], config)[0]
+    assert action["bottom_z_m"] == pytest.approx(grade-.075)
+    assert profile[:, 1].max() == pytest.approx(grade+.075)
+
+
+@pytest.mark.parametrize("depth,bite,ladder", [(0., .075, [.075, .05, .03, .01]),
+    (.06, .0525, [.0525, .05, .03, .01]), (.15, .030, [.03, .01])])
+def test_maximum_bite_tapers_with_ground_depth(depth, bite, ladder):
+    config = load_config(DEEP)
+    initial, masses = bed_particles(config, .02)
+    hole, fields = cylinder_fill(initial, initial, masses, config)
+    highest = hole["target"]["surface_z_m"]-depth
+    fields["final_surface"][:] = highest
+    fields["cylinder_surface_height"][:] = highest-hole["target"]["bottom_z_m"]
+    fields["cylinder_occupied_height"][:] = fields["cylinder_surface_height"]
+    candidates = heuristic.cylinder_actions(fields, hole["target"], config)
+    assert candidates[0][0]["bottom_z_m"] == pytest.approx(highest-bite)
+    attempted_bites = sorted({round(highest-action["bottom_z_m"], 8) for action, _, _ in candidates}, reverse=True)
+    assert attempted_bites == pytest.approx(ladder)
+
+
+@pytest.mark.parametrize("angle", [27, 30, 34])
+@pytest.mark.parametrize("depth", [.05, .10, .15, .20, .25])
+def test_hole_shaped_cones_build_or_report_rejections(cone_base, angle, depth, tmp_path):
+    config, hole, flat = cone_base
+    fields = dict(flat)
+    grid = fields["grid"]
+    x, y = [grid["lo"][a]+(np.arange(grid["shape"][a])+.5)*grid["spacing"] for a in (0, 1)]
+    xx, yy = np.meshgrid(x, y, indexing="ij")
+    centre = config["target"]["footprint"]["center_xy_m"]
+    radius = config["target"]["footprint"]["size_m"][0]/2
+    surface, bottom = hole["target"]["surface_z_m"], hole["target"]["bottom_z_m"]
+    fields["final_surface"] = np.minimum(surface, surface-depth+
+        np.maximum(np.hypot(xx-centre[0], yy-centre[1])-radius, 0)*np.tan(np.radians(angle)))
+    fields["cylinder_surface_height"] = np.clip(fields["final_surface"]-bottom, 0, .25)
+    fields["cylinder_occupied_height"] = fields["cylinder_surface_height"].copy()
+    chosen, rejected, reason = choose_stroke(fields, hole, config)
+    if chosen:
+        assert reason is None
+        assert_bounded_choice(chosen, fields, hole, config)
+    else:
+        assert reason == "no_feasible_stroke" and rejected
+        write_json(tmp_path/"episode.json", {"config": config, "initial_hole": hole, "captured_graph_used": False})
+        write_json(tmp_path/"terminal.json", {"stop_reason": reason, "rejected_candidates": rejected})
+        result = report(tmp_path)
+        assert result["stop_interpretation"]
+        assert sum(result["rejected_candidate_counts"].values()) == len(rejected)
+
+
+
+# Millimetre heights sampled every six 20 mm cells from the reviewer's full
+# resolution cycle-1 surfaces. Interpolation makes equivalent trenches with
+# standing shoulders and spoil heaps; no test reads local simulation outputs.
+SAVED_TRENCHES_MM = [
+    (DEEP, [
+        [247, 252, 295, 307, 309, 317, 280, 250, 248],
+        [251, 253, 298, 273, 261, 276, 293, 255, 250],
+        [252, 256, 280, 54, 38, 39, 280, 253, 252],
+        [250, 255, 255, 59, 46, 57, 260, 255, 250],
+        [252, 254, 237, 95, 94, 85, 245, 253, 251],
+        [253, 253, 246, 149, 152, 209, 250, 252, 251],
+        [250, 252, 253, 241, 231, 240, 255, 252, 251],
+        [250, 252, 254, 252, 253, 253, 253, 251, 250],
+        [250, 252, 252, 252, 252, 253, 253, 250, 250]]),
+    (CONFIG, [
+        [247, 251, 250, 254, 259, 253, 249, 249, 248],
+        [251, 250, 264, 319, 318, 301, 259, 252, 250],
+        [252, 253, 292, 278, 263, 285, 293, 250, 252],
+        [250, 254, 280, 135, 138, 135, 277, 253, 250],
+        [252, 254, 257, 138, 125, 123, 258, 252, 251],
+        [253, 252, 256, 181, 159, 195, 255, 252, 251],
+        [250, 252, 253, 242, 240, 246, 254, 252, 251],
+        [250, 252, 254, 252, 253, 253, 253, 251, 250],
+        [250, 252, 252, 252, 252, 253, 253, 250, 250]])]
+
+
+@pytest.mark.parametrize("path,heights", SAVED_TRENCHES_MM)
+def test_saved_full_resolution_trenches_have_bounded_buildable_choices(path, heights):
+    config = load_config(path)
+    initial, masses = bed_particles(config, .02)
+    hole, fields = cylinder_fill(initial, initial, masses, config)
+    nx, ny = fields["final_surface"].shape
+    along_y = np.array([np.interp(np.arange(ny), np.arange(16, 65, 6), row) for row in heights])*.001
+    fields["final_surface"] = np.array([np.interp(np.arange(nx), np.arange(12, 61, 6), col) for col in along_y.T]).T
+    hole["target"]["surface_z_m"] = .253
+    hole["target"]["bottom_z_m"] = .253-config["target"]["depth_m"]
+    fields["cylinder_surface_height"] = np.clip(fields["final_surface"]-hole["target"]["bottom_z_m"], 0, config["target"]["depth_m"])
+    fields["cylinder_occupied_height"] = fields["cylinder_surface_height"].copy()
+    chosen, _, reason = choose_stroke(fields, hole, config)
+    assert reason is None
+    assert_bounded_choice(chosen, fields, hole, config)
+
+
+@pytest.mark.parametrize("heap", [0., .04])
+def test_choice_compares_covered_volume_instead_of_returning_first_build(terrain, monkeypatch, heap):
+    config, _, _, hole, fields = terrain
+    fields = dict(fields, final_surface=fields["final_surface"]+heap)
+    small = dict(yaw_rad=0., end_radius_m=.79, run_m=.24, bottom_z_m=.24)
+    large = dict(yaw_rad=0., end_radius_m=.78, run_m=.25, bottom_z_m=.185+heap)
+    profile = np.array([[.3, .26+heap], [1.9, .26+heap]])
+    monkeypatch.setattr(heuristic, "next_actions", lambda *args: [(small, .26+heap, profile), (large, .26+heap, profile)])
+    chosen, _, reason = choose_stroke(fields, hole, config)
+    assert reason is None and chosen["action"] == large
+    assert chosen["built_candidates"] == 2
+    # Only the height inside the cylinder counts, even with a heap above it.
+    grid = fields["grid"]
+    x = grid["lo"][0]+(np.arange(grid["shape"][0])+.5)*grid["spacing"]
+    y = grid["lo"][1]+(np.arange(grid["shape"][1])+.5)*grid["spacing"]
+    radius = x-config["excavator"]["swing_axis_xy_m"][0]
+    covered = (radius[:, None] >= .78) & (radius[:, None] <= 1.03) & (np.abs(y[None, :]) <= .125)
+    cut_height = min(.10, .075+config["excavator"]["wall_thickness_m"]-heap)
+    expected = float(fields["footprint_weights"][covered].sum()*cut_height*grid["spacing"]**2)
+    assert chosen["predicted_cut_volume_m3"] == pytest.approx(expected)
+
+
+def test_optimized_reference_checks_match_asserts_on(tmp_path):
+    code = '''
+import json
+import numpy as np
+from newton_demo.earth_hole import dig, motion
+from newton_demo.earth_hole.config import load_config
+c = load_config("configs/earth_hole_v2/heuristic_deep.json")
+rows = []
+for end, lip, ground in [(0.7, .1, .26), (.85, .1, .26), (.81, -.03, .045), (.05, .1, .26)]:
+    a = dict(yaw_rad=0., end_radius_m=end, run_m=.25, bottom_z_m=lip)
+    try:
+        r = motion.build(dig.cycle_without_dump(c, a, ground), c)
+        rows.append(dict(q=r["q"].tolist(), pose=r["pose"].tolist()))
+    except AssertionError as e:
+        rows.append(str(e))
+print(json.dumps(rows))
+'''
+    outputs = []
+    for flags in ([], ["-O"]):
+        run = subprocess.run([sys.executable, *flags, "-c", code], cwd=ROOT, capture_output=True, text=True)
+        assert run.returncode == 0, run.stdout+run.stderr
+        outputs.append(run.stdout)
+    assert outputs[0] == outputs[1]
+
+
+def test_partial_report_sums_each_saved_cycle_once_and_retains_failure(tmp_path, terrain):
+    config, _, _, hole, _ = terrain
+    write_json(tmp_path/"episode.json", {"config": config, "initial_hole": hole, "captured_graph_used": False})
+    (tmp_path/"cycles").mkdir()
+    for i, (kg, energy) in enumerate(((2., 10.), (3., 30.)), 1):
+        write_json(tmp_path/"cycles"/f"{i:03d}.json", {"removed_mass_kg": kg, "estimated_pump_energy_j": energy,
+            "hole": hole, "stop_reason": None, "valid_physics": True, "feasible": True,
+            "terrain": {"minimum_soil_depth_under_path_m": .2}})
+    first = report(tmp_path)
+    assert not first["complete"] and first["stop_reason"] == "partial_saved_cycles"
+    assert first["cycles_run"] == 2 and first["removed_mass_kg"] == 5
+    assert first["estimated_pump_energy_j"] == 40 and first["estimated_energy_per_kg_removed_j"] == 8
+    # A partial temporary file cannot be mistaken for a completed cycle.
+    (tmp_path/"cycles"/"003.json.tmp").write_text('{"incomplete":')
+    assert report(tmp_path) == first
+    write_json(tmp_path/"terminal.json", {"stop_reason": "no_feasible_stroke", "rejected_candidates": [{"reason": "reach"}]})
+    result = report(tmp_path)
+    assert result["stop_reason"] == "no_feasible_stroke"
+    assert result["stop_interpretation"] == TEMPLATE_LIMIT
+    assert result["rejected_candidate_counts"] == {"reach": 1}
+
+
+def test_stop_interpretation_uses_rejection_mix_and_executed_failures():
+    assert stop_interpretation("no_feasible_stroke", {"Unreachable or near-singular tool path": 3,
+        "Cylinder near toggle/singular transmission": 3, "no_predicted_removal": 4}) == TEMPLATE_LIMIT
+    for gate in ("lip_above_search_ceiling", "no_predicted_removal"):
+        text = stop_interpretation("no_feasible_stroke", {gate: 99, "reach": 1})
+        assert gate in text and "reach limit" not in text
+    cycle = {"feasible": False, "motion": {"dig": {"failure_reasons": ["deadline_missed"]}, "rests": []},
+             "soil_checks": {"dig": {"invalid_reasons": []}, "rests": []},
+             "actual_clearance": {"clear": True}}
+    assert stop_interpretation("cycle_failed", {}, cycle) == (
+        "the executed stroke was infeasible: deadline_missed; "
+        "a limit of the heuristic's stroke on this machine, not a soil result")
+    cycle["feasible"] = True
+    cycle["motion"]["dig"]["failure_reasons"] = []
+    cycle["soil_checks"]["dig"]["invalid_reasons"] = ["bucket_wall_passage"]
+    assert stop_interpretation("cycle_failed", {}, cycle) == (
+        "the executed stroke was physically invalid: bucket_wall_passage; "
+        "a limit of the heuristic's stroke on this machine, not a soil result")
+    for reason in ("soil_not_settled", "hole_passes", "no_soil_removed", "cycle_budget",
+                   "no_removable_soil", "partial_saved_cycles"):
+        assert stop_interpretation(reason, {})
+
+
+def test_cone_runout_and_floor_cover_ignore_disconnected_lowering(terrain):
+    config, _, _, _, fields = terrain
+    fields = copy.deepcopy(fields)
+    fields["final_surface"] = fields["initial_surface"].copy()
+    # Connected trench from the cylinder to the machine-side wall.
+    fields["final_surface"][:34, 35:45] -= .2
+    fields["final_surface"][70:75, 70:75] -= .3
+    path = np.zeros((80, 80), dtype=bool)
+    path[:34, 35:45] = True
+    result = terrain_diagnostics(fields, config, path)
+    assert result["meets_machine_side_wall"]
+    assert result["machine_side_wall_gap_m"] == pytest.approx(0.)
+    assert result["machine_side_runout_m"] == pytest.approx(.45)
+    assert result["cone_extent_xy_m"][0][1] < .2
+    assert result["minimum_soil_depth_under_path_m"] == pytest.approx(.3)
+
+
+def test_cpu_episode_cli_writes_recomputable_cycle_and_report(tmp_path):
+    override = {"simulation": {"device": "cpu", "particle_spacing_m": .04, "mpm_iterations": 10},
+                "episode": {"maximum_cycles": 1}, "visualization": {"record_particles": False}}
+    run = subprocess.run([sys.executable, "-O", "-m", "newton_demo.earth_hole.cylinder_episode",
+        "--config", str(CONFIG), "--output", str(tmp_path), "--override", json.dumps(override)], cwd=ROOT, capture_output=True, text=True)
+    assert run.returncode == 0, run.stdout+run.stderr
+    result = report(tmp_path)
+    assert result["cycles_run"] == 1
+    row = result["cycles"][0]
+    assert row["motion"]["duration_s"] == 10.5
+    assert row["removed_mass_kg"] > 0 and row["feasible"] and row["valid_physics"]
+    assert row["estimated_pump_energy_j"] == sum(m["estimated_pump_energy_j"] for m in [row["motion"]["dig"], *row["motion"]["rests"]])
+    with np.load(tmp_path/"initial_state.npz") as initial, np.load(tmp_path/"state_001.npz") as final:
+        masses = np.full(initial["particles"].shape[1], float(initial["particle_mass"]))
+        measured, _ = cylinder_fill(initial["particles"][0], final["particles"][0], masses, load_config(CONFIG, override), final["removed"][0])
+        assert measured == row["hole"]
+        assert masses.sum() == pytest.approx(masses[~final["removed"][0]].sum()+row["removed_mass_kg"])

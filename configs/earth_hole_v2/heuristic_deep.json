@@ -1,0 +1,7 @@
+{
+  "extends": "heuristic_shallow.json",
+  "note": "Largest cylinder pilot. The provisional 60-cycle budget allows for smaller bites at depth; no complete full-resolution episode establishes the required count. The bite cap falls from 0.075 m at grade to 0.030 m at 0.12 m ground depth, based provisionally on two full-resolution points. Blunt lip. Do not move or resize the hole automatically.",
+  "target": {"depth_m": 0.25, "footprint": {"size_m": [0.4, 0.4]}},
+  "search": {"lip_above_bottom_m": [-0.04, 0.24]},
+  "episode": {"maximum_cycles": 60}
+}

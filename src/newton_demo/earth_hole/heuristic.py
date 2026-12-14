@@ -63,6 +63,8 @@ def next_actions(fields, target, config):
     has to clear, and `profile` is the (radius, height) of the highest ground across the strip,
     for `dig.plate_intrusion`.
     """
+    if "cylinder_fill_fraction" in config["tolerances"]:
+        return cylinder_actions(fields, target, config)
     arm, weights, surface = config["excavator"], fields["weights"], fields["final_surface"]
     dx = fields["grid"]["spacing"]
     work = excess_height(fields, target, config)
@@ -103,6 +105,84 @@ def next_actions(fields, target, config):
         action = dict(zip(ACTION, [yaw, end, start-end, lip_z]))
         if all(action != other for other, _, _ in candidates):
             candidates.append((action, top, profile))
+    return candidates
+
+
+# Provisional taper from review_b5_r2/cone_0.15_34.json and cone_0.20_34.json:
+# full-resolution pits at 0.15/0.20 m, lips 51.3/28.9 mm below the floor,
+# gave cut-deadline errors 31.87/22.37 mm (limit 30 mm).
+DEEP_BITE_REFERENCE_DEPTH_M = .12
+DEEP_BITE_MAX_M = .030
+
+
+def cylinder_actions(fields, target, config):
+    """Cylinder runs, each followed by shallower/lower-entry retries.
+
+    Heights come from cylinder_fill. Clip the bite reference at original grade
+    so spoil heaps do not raise it. Entry and plate checks still see the heaps.
+    The episode owns the 2% stop. There is no legacy minimum-volume cutoff here.
+    Bound the bite against all ground along the run, including the side walls.
+    The search ceiling never forces a deeper bite. The episode scores the first
+    buildable retry of every run; deeper lips and higher entries are tried first.
+    """
+    from .dig import lip_track
+
+    grid, surface = fields["grid"], fields["final_surface"]
+    dx = grid["spacing"]
+    x, y = [grid["lo"][a]+(np.arange(grid["shape"][a])+.5)*dx for a in (0, 1)]
+    strips = {"weights": {"x": x, "y": y}}
+    work = fields["footprint_weights"]*np.maximum(fields["cylinder_surface_height"], fields["cylinder_occupied_height"])
+    if not (work > 0).any():
+        return []
+    xx, yy = np.meshgrid(x, y, indexing="ij")
+    axis = config["excavator"]["swing_axis_xy_m"]
+    angle = np.arctan2(yy-axis[1], xx-axis[0])
+    ranked = []
+    for yaw in np.linspace(angle[work > 0].min(), angle[work > 0].max(), 9):
+        band, along = strip(strips, float(yaw), config)
+        ranked.append((float((work*band).sum()*dx**2), float(yaw), band, along))
+    candidates, seen = [], set()
+    for volume, yaw, band, along in sorted(ranked, key=lambda row: -row[0]):
+        if volume <= 0:
+            continue
+        which, centres, profile = strip_profile(surface, band, along)
+        # Entry and plate checks include the outside of both side walls.
+        arm = config["excavator"]
+        wide = dict(config, excavator=dict(arm, bucket_size_m=[arm["bucket_size_m"][0],
+                    arm["bucket_size_m"][1]+2*arm["wall_thickness_m"], arm["bucket_size_m"][2]]))
+        wide_band, _ = strip(strips, yaw, wide)
+        _, _, profile = strip_profile(surface, wide_band, along)
+        per_bin = np.bincount(which[band], weights=(work*dx**2)[band], minlength=len(centres))
+        length = round(RUN_MAX_M/BIN_M)
+        windows = np.convolve(per_bin, np.ones(length), mode="full")[length-1:]
+        j = np.flatnonzero(windows >= WINDOW_SHARE*windows.max())[-1]
+        held = np.flatnonzero(per_bin[j:j+length] > 0)+j
+        far = float(centres[held[-1]]+BIN_M/2)
+        run = float(np.clip(far-(centres[held[0]]-BIN_M/2), RUN_MIN_M, RUN_MAX_M))
+        lower = target["bottom_z_m"]+max(-.04, config["search"]["lip_above_bottom_m"][0])
+        for shift in (*SHIFTS_M, -.09, -.12, -.15, -.18):
+            start, end = far+shift, far+shift-run
+            over_run = wide_band & (along >= end) & (along <= start)
+            if not (over_run & band & (work > 0)).any():
+                continue
+            highest = float(np.minimum(surface[over_run], target["surface_z_m"]).max())
+            depth = target["surface_z_m"]-highest
+            largest_bite = float(np.interp(depth, [0., DEEP_BITE_REFERENCE_DEPTH_M],
+                                          [LIP_DEPTH_MAX_M, DEEP_BITE_MAX_M]))
+            bites = [largest_bite, *(bite for bite in (.05, .03, .01) if bite < largest_bite)]
+            for bite in bites:
+                lip = max(highest-bite, lower)
+                action = dict(zip(ACTION, [yaw, end, run, lip]))
+                top0 = entry_top(profile, start, lip)
+                for top in np.arange(top0, lip-.05, -.02):
+                    key = (*action.values(), float(top))
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    candidates.append((action, float(top), profile))
+                    first = lip_track(end, run, lip, top, arm["bucket_size_m"][0]+arm["wall_thickness_m"])[0][0]
+                    if first[1] < np.interp(first[0], profile[:, 0], profile[:, 1])+.01:
+                        break   # the episode records this rejection; do not lower entry further
     return candidates
 
 

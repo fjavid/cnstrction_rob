@@ -116,6 +116,12 @@ def main():
         from .simulate import simulate_air, simulate_soil
         names = args.cycle.split(",") if args.cycle else None
         if args.method == "heuristic":
+            if "cylinder_fill_fraction" in config["tolerances"]:
+                from .cylinder_episode import run_episode
+                summary = run_episode(config, args.output)
+                print(json.dumps({key: summary[key] for key in ("stop_reason", "cycles_run", "task_success",
+                    "estimated_pump_energy_j", "estimated_energy_per_kg_removed_j")}, indent=2))
+                sys.exit(0 if summary["feasible"] and summary["valid_physics"] else 1)
             from .simulate import simulate_heuristic
             summary = simulate_heuristic(config, args.output)
             print(json.dumps({"stop_reason": summary["stop_reason"], "cycles_run": summary["cycles_run"], "feasible": summary["feasible"],

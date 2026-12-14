@@ -1,0 +1,9 @@
+{
+  "extends": "scene.json",
+  "note": "Provisional cylinder heuristic pilot. Blunt lip, no dumping. Energy is a quasi-static estimate, not measured consumption. The provisional 16-cycle budget reflects 28.6% fill after two full-resolution cycles and roughly 4 to 10 percentage points of progress per later cycle. Lip range confirmed 2026-12-14: 0.01 m under original grade to 0.04 m below the bottom. The bite cap falls from 0.075 m at grade to 0.030 m at 0.12 m ground depth. This taper comes from two full-resolution points and is provisional.",
+  "target": {"depth_m": 0.10, "footprint": {"size_m": [0.3, 0.3]}},
+  "search": {"lip_above_bottom_m": [-0.04, 0.09]},
+  "episode": {"maximum_cycles": 16},
+  "simulation": {"world_count": 1},
+  "visualization": {"record_particles": true}
+}

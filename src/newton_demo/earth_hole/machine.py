@@ -60,11 +60,26 @@ def inverse(poses, config, seed=None):
     """Joint angles on one continuous elbow branch; asserts on unreachable or singular poses."""
     poses = np.atleast_2d(np.asarray(poses, dtype=float))
     arm = config["excavator"]
-    assert poses[:, 0].min() >= arm["minimum_radius_m"], "Tool path passes too close to the swing axis"
+    if poses[:, 0].min() < arm["minimum_radius_m"]:
+        raise AssertionError("Tool path passes too close to the swing axis")
     limit = np.deg2rad(arm["joint_limits_deg"][0])
-    assert np.all((poses[:, 3] >= limit[0]) & (poses[:, 3] <= limit[1])), "Swing limit violation"
+    if not np.all((poses[:, 3] >= limit[0]) & (poses[:, 3] <= limit[1])):
+        raise AssertionError("Swing limit violation")
+    # Keep the preserved planar IK's reach gate active in CPU runs under -O.
+    length, _, height = arm["bucket_size_m"]
+    wrist = np.column_stack([poses[:, 0], np.zeros(len(poses)), poses[:, 1]])+planar.rotate_y([length, 0, height], poses[:, 2])
+    offset, z = arm["boom_pivot_m"]
+    delta = wrist-[offset, 0., z]
+    a, b = arm["link_lengths_m"]
+    cosine = (delta[:, 0]**2+delta[:, 2]**2-a*a-b*b)/(2*a*b)
+    if not np.all(np.abs(cosine) < 1-1e-5):
+        raise AssertionError("Unreachable or near-singular tool path")
     seed = None if seed is None else np.asarray(seed)[1:]
-    return np.column_stack([poses[:, 3], planar.inverse(poses[:, :3], arm_config(config), seed)])
+    try:
+        joints = planar.inverse(poses[:, :3], arm_config(config), seed)
+    except ValueError as error:  # no admissible IK branch under -O
+        raise AssertionError("No continuous IK branch satisfies joint limits") from error
+    return np.column_stack([poses[:, 3], joints])
 
 
 def task_jacobian(q, config):
