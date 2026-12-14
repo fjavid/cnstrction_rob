@@ -393,7 +393,7 @@ paired only within one machine (`CC_CLUSTER`, else the host name). Replay
 reads `EARTH_HOLE_EGL_DEVICE` to choose the EGL device on another machine.
 `scripts/narval/requirements.txt` pins the workstation's exact package versions.
 
-### Check of the cycle without dumping (second hole design, not yet run on a GPU)
+### Check of the cycle without dumping (second hole design, passed on Narval 2026-12-13, job 12287179)
 
 Requirement R9 of the draft `SPECS/newton_earth_hole_v2_plan.md`. A cycle is
 approach, cut and curl (`dig.cycle_without_dump`). The bucket's load is then

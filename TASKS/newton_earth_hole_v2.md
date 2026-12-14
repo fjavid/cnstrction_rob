@@ -1,0 +1,356 @@
+# Task: hole excavation, second design
+
+Date: 2026-12-13. Status: planned on branch `feat/earth-hole`; Batch 1 is built, see each batch.
+Style contract: `mvp`. Writing this plan changed no code.
+
+## Source spec
+
+`SPECS/newton_earth_hole_v2_plan.md`, approved by the user on 2026-12-13. Read it first. Also read
+`earth_hole_report.md` (the first study's result), `RUNBOOK.md` and the "Second hole design" section
+of `PROGRESS.md`.
+
+## Overall goal
+
+Run the first hole study's three planners again under new rules: the terrain-reading heuristic,
+Newton CEM with replanning every cycle, and a learned model with replanning every cycle. The hole
+passes when a cylinder fits in it. A cycle is approach, dig and lift, and the bucket's soil is taken
+out of the simulation. The learned model is a convolutional network on a 2D height image. The
+question is the same as before: does the learned model plan a hole with less total compute than
+Newton CEM.
+
+## Global constraints
+
+- Do not stage, commit or push. The user commits and pushes.
+- The first study keeps working: its commands, tests, configs and `results/earth_hole/` stay as they
+  are. `results/` is read-only except for new folders under `results/earth_hole_v2/`.
+- New code goes in `src/newton_demo/earth_hole/` as new functions or small new modules, as
+  `removal.py` did. A shared function changes only where both studies need the same behavior, and
+  then with a default that keeps the first study's behavior.
+- New configs go in `configs/earth_hole_v2/` and extend the first study's files with `"extends"`.
+  New tests are `tests/test_earth_hole_v2_*.py`. The report is `earth_hole_v2_report.md`.
+- No change to the soil model, the MPM numerics, the machine's joints or the controller. No
+  differentiation through Newton. No gradient method on the simulator (deferred by the user).
+- GPU runs go to Narval, one A100 per job, allocation `def-mmehride_gpu`, through a job script in
+  `scripts/narval/` modelled on `removal_check.sbatch`. The Mac runs CPU tests only. GPU jobs run one
+  at a time when a timing is being measured.
+- Every limit and every adoption rule is written into the config or the code before the run that
+  tests it. A result that misses its acceptance is recorded as not met, never relabeled.
+- Energy is a quasi-static estimate, not measured consumption. Say so wherever it is reported.
+- Rest between steps with a hold reference (`removal.rest`), not `Episode.settle`, which replays
+  the start of the last cycle.
+- Per batch: one test of the happy path end to end, plus tests of the batch's correctness claim.
+  Record what ran, the numbers and what is not done in `PROGRESS.md`.
+- One review round per batch before the next batch builds on it.
+
+## Batches
+
+### Batch 1: cycle without dumping and removal of the bucket's soil
+
+Status: built and run 2026-12-13. The GPU check passed all eight checks on Narval (job 12287179).
+Not reviewed yet.
+
+Scope: `dig.cycle_without_dump`, `Episode.remove_particles`, `Episode.active_particles`,
+`removal.check_removal`, `simulate.soil_checks(removed_mass_kg=...)`, `validate --check removal`,
+`configs/earth_hole/removal_check.json`, `scripts/narval/removal_check.sbatch`,
+`tests/test_earth_hole_removal.py`.
+
+Implementation steps: done.
+
+Validation: done. CPU tests pass (2 passed, 1 GPU test skipped). Results are in
+`results/earth_hole_v2/removal_check/`.
+
+Review notes: run one review round on commit `59bb67a` before Batch 2 builds on it. Review focus:
+the in-place change of the solver's two private flag arrays, and the `removed_mass_kg` term in the
+momentum check.
+
+### Batch 2: bevelled lip, single-stroke pilot
+
+Status: not started. Depends on Batch 1.
+
+Scope: one config switch for a bevelled front edge on the bucket's bottom plate, the contact
+checks for that bucket, and a paired table of single strokes with the blunt and the bevelled lip.
+Uses the first study's bed, so the lip is the only change.
+
+Out of scope: the new bed, the new pass rule, any planner.
+
+Implementation steps:
+
+1. Add the bevel to the bucket's collider mesh. `scene.union_mesh` builds the bucket from
+   axis-aligned boxes only, so the bevel is made after it, by moving the vertices on the lower front
+   edge of the bottom plate. The mesh keeps its topology and stays watertight. Starting geometry:
+   the plate stays 25 mm thick, the front 50 mm of its underside slopes up to a 5 mm front edge. A
+   config key under `excavator` turns it on. The default is off.
+2. Keep the lip reference point and `machine.bucket_corners` where they are, so both lips follow
+   the same path.
+3. Repeat the first study's wall-crossing and floor-leak checks for the bevelled bucket
+   (`contact.watertight`, `contact.qualify` and the passage monitors of `validate --check pilot`).
+4. Write `lip_pilot`: 8 worlds, one stroke each on untouched ground, at the swing angles and lip
+   depths of a small fixed table. Run it once per lip. Each stroke is `dig.cycle_without_dump`, a
+   rest, and `Episode.remove_particles`. Per stroke report the bucket load (removed kg), the soil
+   from inside the cylinder that ends on the ground outside it (rim soil), estimated energy, peak
+   torques, feasibility and validity.
+5. Apply the adoption rule from the spec, written into the code before the run. The bevel is
+   adopted if mean rim soil falls by 30 % or more and mean bucket load falls by less than 10 %.
+
+Validation: a CPU test that the bevelled mesh is closed (every edge shared by two triangles) and
+that its volume is smaller than the blunt one by the wedge's volume. One Narval job writes
+`results/earth_hole_v2/lip_pilot/lip_pilot.json` and a short table.
+
+Acceptance criteria: both lips have a full table of feasible, valid strokes. The bevelled bucket
+passes the contact checks. The decision (adopt or keep the blunt lip) is recorded in `PROGRESS.md`
+and in the spec, with the numbers.
+
+Review focus: the mesh stays watertight, and the two runs differ only in the lip.
+
+Risk: the MPM grid is 40 mm and the bevel is 25 mm tall. The solver may not resolve it, and the
+two lips may then give the same result. That is a valid outcome and means the blunt lip stays.
+
+### Batch 3: the cylinder-fit rule, measured on known particle scenes
+
+Status: not started. Depends on nothing. Runs on a CPU, so it can go in parallel with Batch 2.
+
+Scope: the new pass rule and the new planner score as plain functions, tested on synthetic
+particle scenes. No simulation.
+
+Implementation steps:
+
+1. Add `cylinder_fill(final_points, masses, config, removed=None)` next to `metrics.evaluate_hole`.
+   It returns the share of the cylinder's volume that holds soil, measured from the supported
+   surface on the 20 mm grid, plus the hole's passed flag at the 2 % tolerance. Removed particles
+   are left out of the terrain, as `evaluate_hole` does with its `in_bucket` mask.
+2. Report next to it, without limits: volume removed beyond the cylinder, rim soil, removed mass,
+   and energy per kg removed.
+3. Add the planner score: estimated energy plus a penalty that grows with the fill share. The
+   penalty weight is a config value, set in Batch 6.
+4. Target config `configs/earth_hole_v2/target.json`: cylinder diameter and depth, tolerance 0.02.
+   No spoil zone and no disposal limit.
+
+Validation: tests with `synthetic.py` scenes. A perfect cylinder reads under 2 % at several grid
+offsets. A cone wider and deeper than the cylinder passes. A hole short by a known volume reads
+that share within the grid's resolution. A removed particle parked 10 m up changes nothing.
+
+Acceptance criteria: the tests pass, and a table of the fill share against the grid offset shows
+the measurement floor (the spec expects about 0.9 %).
+
+Review focus: the fill share on cells cut by the cylinder's edge.
+
+### Batch 4: the new bed, with a benchmark
+
+Status: not started. Depends on Batch 1.
+
+Scope: the fixed bed of the spec in a new scene config, one dig step shared by everything that
+follows, and the measured cost per cycle.
+
+Implementation steps:
+
+1. `configs/earth_hole_v2/scene.json`: bed 0.5 m deep with the floor lowered to z = -0.24 m, so the
+   surface and the machine stay at the first study's height. Starting bounds x from -0.5 to 1.1 m
+   and y from -0.8 to 0.8 m (1.6 by 1.6 m, the machine-side wall unmoved). About 555,000 particles
+   per world.
+2. Add `dig_step(episode, references, removed)`: run the cycle, rest 1 s, remove every particle more
+   than 0.15 m above the settled surface, rest again, and return the record, the metrics, the
+   checks and the removed mass. `removal.check_removal` calls it too, so there is one copy.
+3. Run the world-count benchmark on the new bed (1, 2, 3, 4, 6, 8 worlds) with `benchmark.py`, and
+   note the GPU memory at each count.
+4. Floor check: one stroke at the deepest allowed cut, repeated with the floor 0.12 m lower.
+
+Validation: one Narval job. The settled bed passes the first study's physics checks. A CPU test
+runs `dig_step` on a coarse bed.
+
+Acceptance criteria: a benchmark table with seconds per cycle per world, the world count chosen
+from it, and the floor check's change in energy and peak torques (the first study saw 0.2 % and at
+most 5 %). The measured seconds per cycle replace the spec's 50 s estimate.
+
+Review focus: `dig_step` removes only bucket soil, and the first study's scene is untouched.
+
+### Batch 5: the heuristic under the new rule, one shallow and one deep hole
+
+Status: not started. Depends on Batches 2, 3 and 4.
+
+Scope: the terrain-reading heuristic adapted to the cylinder-fit rule and the deeper cut range, run
+as full episodes.
+
+Implementation steps:
+
+1. Depth range: the lip may go from 4 cm below to 9 cm above the target bottom
+   (`search.lip_above_bottom_m` becomes `[-0.04, 0.09]` in the new config).
+2. Adapt `heuristic.next_actions` to dig until the cylinder is empty, with no spoil zone. It stops
+   when the fill share is at or under 2 % or the cycle budget runs out.
+3. Run one episode on the 0.3 m by 0.10 m hole and one on the largest hole, 0.4 m by 0.25 m. Each
+   cycle is a `dig_step`. Save the fill share, removed mass and energy after every cycle.
+4. From the deep episode measure how far the cone runs out, and whether it meets the machine-side
+   wall. If it does, move the hole outward or shrink the largest hole, as the spec says.
+
+Validation: one Narval job per episode, with a video of world 0. The deep episode is long (23 to
+41 cycles expected), so its job gets its own time limit from Batch 4's timing.
+
+Acceptance criteria: every cycle of both episodes is feasible and valid. The report gives the fill
+share per cycle, whether each hole passed, the cycles used against the spec's table, the cone's
+run-out, and the smallest soil depth left under the bucket's path. The heuristic not passing is a
+result, not a failed batch.
+
+Review focus: the stopping rule, and that nothing but soil limited the bucket.
+
+### Batch 6: numerical sensitivity of the pass rule, then the freeze
+
+Status: not started. Depends on Batch 5.
+
+Scope: how much the numerical settings move the quantities the new rule uses, and the freeze of
+everything the comparison depends on.
+
+Implementation steps:
+
+1. Rerun one frozen stroke and the shallow heuristic episode with one numerical factor changed per
+   case, reusing `numerics.py`. Report the change in fill share, removed mass and energy.
+2. Freeze in `configs/earth_hole_v2/`: bed size, depth range, lip, heuristic constants, penalty
+   weight of the planner score, world count, and the cycle budget per hole size.
+
+Validation: one Narval job for the sensitivity cases.
+
+Acceptance criteria: a sensitivity table. If the fill share moves by more than the 2 % tolerance
+between valid settings, the report says the pass rule is not resolved at that tolerance, and the
+user decides before Batch 7.
+
+Review focus: nothing is frozen from a result it will later be tested on.
+
+### Batch 7: planners that branch with removed soil, and Newton CEM under the new score
+
+Status: not started. Depends on Batches 4 and 6.
+
+Scope: candidate plans that start from a saved state after soil was removed, and Newton CEM with
+replanning every cycle on the new rule.
+
+Implementation steps:
+
+1. `branching.save`, `load` and `branch` also carry the three particle flag arrays
+   (`soil_model.particle_flags` and the solver's two private copies). Parked positions already
+   travel with the particle positions.
+2. Each candidate world runs `dig_step`, so it removes its own bucket soil.
+3. `planning.Planner` gets the new score and the dump-free cycle through the new config. The first
+   study's merit stays for the first study's configs.
+4. One CEM episode on the 0.3 m by 0.10 m hole.
+
+Validation: extend `validate --check continuation` with a case that removes soil, branches and
+compares with the unbranched run. One Narval job for the CEM episode.
+
+Acceptance criteria: the branched run reproduces the unbranched one bit for bit, flags included.
+The CEM episode runs with every executed cycle feasible and valid, and its compute is fully counted.
+
+Review focus: a restored state has the right particles switched off in all three arrays.
+
+### Batch 8: data collection
+
+Status: not started. Depends on Batch 7.
+
+Scope: about 1,500 transitions on the new bed with the adopted bucket.
+
+Implementation steps:
+
+1. A transition holds the height image before and after one cycle (80 by 80 cells at 20 mm, as the
+   change from the settled bed), the action, estimated energy, three peak torques, removed mass,
+   feasibility and validity, the scene seed, the episode and the cycle index.
+2. Sources: the heuristic with noise, random actions inside the search box, and planner-driven
+   episodes from Batch 7's CEM, including its candidate cycles. Hole sizes are drawn across the
+   range so the terrains differ.
+3. A 100-transition pilot first, to measure seconds per transition. Then the full collection as a
+   Narval job array.
+
+Validation: a CPU test that a saved transition reloads to the same arrays. A check script counts
+valid transitions per source and per cycle index.
+
+Acceptance criteria: at least 1,500 valid transitions, split by trajectory into train, validation
+and test. A cost table in A100 hours against the 21 hours planned.
+
+Review focus: no trajectory is in two splits, and late cycle indices are represented.
+
+### Batch 9: the convolutional model
+
+Status: not started. Depends on Batch 8.
+
+Scope: the height-image model, trained and checked against two references. No planning yet.
+
+Implementation steps:
+
+1. New module `heightnet.py`: a convolutional encoder and decoder on the 80 by 80 image, with the
+   action vector conditioning the features. It predicts the image of height change, and scalar
+   outputs for energy, three peak torques, removed mass and feasibility. The model never sees the
+   target.
+2. Three members on bootstrap samples, as `surrogate.fit_ensemble` does now.
+3. Checks on held-out trajectories: image error against predicting no change, at every cycle index;
+   the same against the first study's MLP (`surrogate.py`) refitted on this data; the model's
+   gradient against finite differences of the model; a learning curve.
+
+Validation: a CPU test that trains a tiny model on synthetic transitions and reduces its loss.
+Training runs on one Narval GPU.
+
+Acceptance criteria: the model beats both references on held-out trajectories at every cycle
+index. If it does not, the batch records that, and the user decides whether planning with it goes
+ahead.
+
+Review focus: the split, and that the references are scored on the same cells.
+
+### Batch 10: three planners on one hole
+
+Status: not started. Depends on Batches 7 and 9.
+
+Scope: the learned-model planner under the new score, and one pilot episode per method.
+
+Implementation steps:
+
+1. The planner searches actions on the model. Its score is predicted energy plus the penalty on the
+   fill share, computed from the predicted height image with Batch 3's function in a differentiable
+   form. A shortlist is verified in Newton before a cycle is executed, as in the first study.
+2. Run the heuristic, Newton CEM and the learned model on the 0.3 m by 0.10 m hole, one scene.
+3. Gate from the spec: the model is used in the study only if it ranks verified shortlists better
+   than chance in these episodes.
+4. Freeze the study's manifest: scenes per hole, plans per decision and horizons.
+
+Validation: Narval jobs, one per episode, with videos.
+
+Acceptance criteria: three complete episodes with all compute counted, the gate's result, and a
+frozen manifest.
+
+Review focus: equal budgets across methods, and that verification compute is charged to the model.
+
+### Batch 11: frozen study and report
+
+Status: not started. Depends on Batch 10.
+
+Scope: the study and its report.
+
+Implementation steps:
+
+1. Run the manifest. All three methods on depths 0.05, 0.10 and 0.15 m. The heuristic and the
+   learned model only on depths 0.20 and 0.25 m.
+2. Re-execute at the refined numerical setting, as the first study did.
+3. `earth_hole_v2_report.md`: pass rate by the cylinder-fit rule, energy per kg removed across all
+   episodes, total compute per method, the model's prediction error by cycle index, and the
+   sensitivity table of Batch 6.
+
+Validation: the study's ledger accounts for every case. The artifact check of the first study is
+reused for the new results folder.
+
+Acceptance criteria: every case in the manifest has a result or a recorded failure, and the report
+states plainly whether the learned model reached the task with less compute than Newton CEM.
+
+Review focus: claims against the sensitivity table, and nothing compared number for number with
+the first study.
+
+## Open questions
+
+These do not block Batches 2 to 4.
+
+1. The bevel's dimensions. The spec gives none. Batch 2 starts from a 50 mm slope to a 5 mm edge.
+2. Scenes per hole and which diameters enter the frozen study. The first study ran three scenes
+   per method. Batch 10 freezes this from the measured cost per episode.
+
+## Review history
+
+None yet.
+
+## Final acceptance criteria
+
+- The frozen study ran as its manifest says, with every case accounted for.
+- The report answers the question of the overall goal, with the pass rate, energy per kg and total
+  compute of each method.
+- The first study's tests and commands still pass.

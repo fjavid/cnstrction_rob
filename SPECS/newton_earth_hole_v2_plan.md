@@ -1,8 +1,9 @@
-# PRD: Hole excavation, second design (draft)
+# PRD: Hole excavation, second design
 
-Status: draft recorded from the conversation of 2026-12-13. Not approved. The open
-questions at the end must be answered with `grill` before `plan` turns this into
-batches. Style contract: `mvp`.
+Status: approved by the user on 2026-12-13. Every open question was answered in
+the conversation of that day, and the answers are listed at the end. Task plan:
+`TASKS/newton_earth_hole_v2.md`. Style contract: `mvp`. Passages that say "the
+draft" record which numbers the draft proposed and the user accepted.
 
 ## Goal
 
@@ -98,9 +99,9 @@ replanning every cycle.
   removed in the bucket.
 - The wall-crossing and floor-leak checks that qualified the current bucket are
   repeated for the new one.
-- The bevel is adopted only if it cuts the soil left on the rim by a margin
-  declared before the pilot (open question 2). If it does not, the study keeps
-  the current bucket and says so.
+- The bevel is adopted only if the soil left on the rim falls by 30 % or more
+  and the bucket load falls by less than 10 % (user decision, 2026-12-13). If
+  it does not, the study keeps the current bucket and says so.
 
 ### R4. Learned model architecture
 
@@ -111,8 +112,10 @@ replanning every cycle.
   change over one cycle. The dig parameters condition the network as a vector,
   so the output stays differentiable with respect to them.
 - Scalar outputs: estimated energy, three peak torques, soil removed in the
-  bucket, the change in the share of the cylinder holding soil, and
-  feasibility.
+  bucket, and feasibility.
+- The model does not see the target (user decision, 2026-12-13). The planner
+  score computes the share of the cylinder holding soil from the predicted
+  height image, so one model serves every hole size.
 - Three members fitted on bootstrap samples, as now, for the uncertainty penalty.
 - No smoothing of any map used for measurement. Light smoothing of the input
   image is allowed only if it lowers the held-out error.
@@ -130,12 +133,14 @@ replanning every cycle.
   random actions.
 - Cost to plan with: the first study took about 42 s of A100 time per
   transition (15,871 s for 384 transitions). With the larger bed of R7 and the
-  shorter cycle of R9 the estimate is about 50 s. Size is open question 3.
+  shorter cycle of R9 the estimate is about 50 s. Size: about 1,500
+  transitions (user decision, 2026-12-13).
 
 ### R6. Comparison
 
 - Same budget rules, replanning scheme and refined re-execution as the first
-  study, unless an open question changes them.
+  study. Newton CEM runs only on hole depths up to 0.15 m (see the resolved
+  questions).
 - The cycle budget is set per hole from the soil to remove (R8), not fixed at
   eight. The number of worlds is set from a benchmark on the new bed (R7).
 - The heuristic is adapted to the new rule and bucket, then frozen before the
@@ -233,14 +238,25 @@ replanning every cycle.
   switched off, its upper half fell. With the upper half of another switched
   off, its lower half moved less than 1 mm in 0.2 s, as did the untouched third
   column. So the mechanism works without a captured graph.
-- Still to run on a GPU, before anything else depends on it:
-  `validate --check removal` with `configs/earth_hole/removal_check.json`
+- GPU check: `validate --check removal` with
+  `configs/earth_hole/removal_check.json`
   (`scripts/narval/removal_check.sbatch`). Two worlds dig two strokes each.
   After every stroke the soil force on the resting bucket must equal the
   removed weight within 15 %, the force on the emptied bucket must be under
   2 % of it, the bed must not move more than 1 mm beyond its own drift, the
   removed particles must stay parked, and every cycle must stay feasible and
   valid through the captured graph.
+- Run on Narval, 2026-12-13, job 12287179, one A100, commit `59bb67a`, the
+  first study's resolution (243,000 particles per world): all eight checks
+  passed through the captured graph
+  (`results/earth_hole_v2/removal_check/removal_check.json`). The four strokes
+  removed 6.03, 6.01, 6.56 and 6.46 kg. The soil force on the resting bucket
+  differed from the removed weight by 0.03 to 0.16 %, and was 0 N after
+  removal. The bed's 99.9th-percentile displacement in the 0.5 s after removal
+  was 0.23 to 0.48 mm, against 0.42 to 0.64 mm in the 0.5 s before. Single
+  particles still moved up to 0.10 m after removal, against up to 0.42 m
+  before. Where those particles are was not checked. One 8.5 s cycle of two
+  worlds took 68 s of wall time. The limits were written before the run.
 - The momentum check of the first study leaves removed soil out of the gravity
   term (`simulate.soil_checks`, argument `removed_mass_kg`).
 - Not built yet: the planners save and restore the soil state between
@@ -249,6 +265,53 @@ replanning every cycle.
 - Cost (estimate): half the simulated time per cycle and 2.3 times the
   particles (R7) give about 50 s of A100 time per dig cycle, against 42 s in
   the first study.
+
+### R10. Gradient search on the simulator itself (explored 2026-12-13, deferred by the user)
+
+Decision, 2026-12-13: no new differentiable controller or optimizer for now.
+The study keeps three methods: the heuristic, Newton CEM and the learned model.
+The findings below stay as a record.
+
+The user asked whether Newton can be differentiated by automatic
+differentiation, so that gradient descent on the simulator becomes a fourth
+method next to the heuristic, Newton CEM and the learned model.
+
+- Automatic differentiation of the current simulation is not available. Read
+  from the installed source, Newton 1.8.0 and MuJoCo-Warp 3.17.0:
+  - Implicit MPM: `rheology_solver_kernels.py`, `contact_solver_kernels.py`
+    and `particle_surface_colliders.py` set `enable_backward` to false. The
+    soil's stress comes from an iterative Gauss-Seidel solve on a sparse grid
+    that is rebuilt every step. Warp's tape has no adjoint for that solve.
+  - MuJoCo-Warp: `forward.py`, `smooth.py`, `solver.py`, `constraint.py`,
+    `passive.py` and the collision modules all set `enable_backward` to false.
+    Its README says differentiability is not yet available.
+  - Turning the flags on would not be enough. The implicit solve needs a
+    hand-written adjoint, which is a research project of its own.
+- Option A, finite differences on Newton as it is. The action has four numbers
+  per cycle. One central-difference gradient takes 9 worlds (8 perturbed, 1
+  nominal), which is one batch on an A100. Same simulator, same checks and
+  same cost accounting as Newton CEM, so the comparison at an equal number of
+  simulated cycles is fair. Effort: days. Risk: the response may be too rough
+  for a local gradient. The first study's numerics moved the missing volume by
+  3.4 % of the required volume between settings, and particles are 13.3 mm
+  apart, so steps under about 1 cm in depth probably measure particle
+  discreteness, not slope. A horizon of H cycles needs 8 H + 1 worlds per
+  gradient.
+- Option B, a second, differentiable soil simulator. DDBot (IEEE T-RO 2026,
+  arXiv 2510.17335) does this for digging with explicit MLS-MPM and Taichi's
+  automatic differentiation, on a laboratory arm, and needs gradient clipping
+  and a line search against exploding gradients. Here it would mean an
+  explicit MPM written in Warp with a prescribed bucket path. Effort: weeks.
+  Its soil would differ from Newton's implicit MPM, so every plan would still
+  be verified in Newton, as the learned model's plans are. An explicit step is
+  far shorter than the 5 ms coupling step used now, and a tape over one 8.5 s
+  cycle at 243,000 particles does not fit in 40 GB without checkpointing
+  (estimate). Both non-goals below would have to change.
+- Draft recommendation: option A as the fourth method, after a pre-check. The
+  pre-check sweeps each of the four action numbers alone around one stroke, 16
+  values each, and looks at how smooth the objective is at the step size a
+  finite difference would use. Four batches of 16 worlds. Option B is a
+  separate study.
 
 ## Non-goals
 
@@ -296,21 +359,43 @@ Batches in this order, each with its own acceptance:
 
 ## Open questions
 
-1. Which holes does the study run, and with what planning budget? The deepest
-   hole costs about 3 to 6 times a first-study episode (see the concerns).
-2. What reduction of soil left on the rim makes the bevelled lip worth adopting?
-3. How many GPU hours for data, and on which machines?
-4. Is energy compared across all episodes or only successful ones? The first
-   study compared cost only among successes and had none.
-5. Does the learned model take the cylinder's diameter and depth as inputs, so
-   one model covers every hole, or is it fitted per hole size?
+None. The last one was answered on 2026-12-13.
 
-Resolved on 2026-12-13: no disposal rule; the hole may be wider and deeper than
-the cylinder; cylinder tolerance 2 % of its volume with a graded penalty in the
-planner score; hole depth 0.05 to 0.25 m with the first study's machine; one
-fixed bed for every simulation; no dumping, the bucket's soil is taken out of
-the simulation. Proposed by the draft and not yet confirmed: bed 0.5 m deep and
-about 1.6 by 1.6 m, cylinder diameter 0.3 to 0.4 m.
+Resolved on 2026-12-13, first round: no disposal rule; the hole may be wider
+and deeper than the cylinder; cylinder tolerance 2 % of its volume with a
+graded penalty in the planner score; hole depth 0.05 to 0.25 m with the first
+study's machine; one fixed bed for every simulation; no dumping, the bucket's
+soil is taken out of the simulation; no gradient method on the simulator for
+now (R10).
+
+Resolved on 2026-12-13, second round (the user accepted the draft's
+recommendations):
+
+- Holes and planning budget. All three methods are compared on hole depths
+  0.05, 0.10 and 0.15 m (2 to 11 cycles by R8). Depths 0.20 and 0.25 m run
+  with the heuristic and the learned model only, because one Newton CEM
+  episode there costs 12 to 22 GPU hours (see the concerns).
+- Data. About 1,500 transitions, roughly 21 A100 hours at 50 s each, on
+  Narval. The first study had 384, and its learning curve had not flattened.
+- Energy. Compared across all episodes as energy per kg of soil removed, with
+  success reported next to it. The first study compared cost only among
+  successes and had none.
+- One learned model for every hole size. It does not take the target as an
+  input. It predicts the height image from the terrain and the action, and the
+  planner score computes the share of the cylinder holding soil from that
+  image. This replaces the scalar output "change in the share of the cylinder
+  holding soil" of R4.
+- Bevelled lip (R3). It is adopted if, in the single-stroke pilot, the soil
+  left on the rim falls by 30 % or more and the bucket load falls by less than
+  10 %, both against the blunt lip on the same strokes. Reason for 30 %: rim
+  soil averaged about 5 kg per stroke in the first study, and its numerics
+  moved the raised-ground figure by about 1.1 kg between valid settings, so a
+  smaller change could be numerical. Otherwise the study keeps the blunt
+  bucket and says so.
+- Bed 0.5 m deep and 1.6 by 1.6 m, cylinder diameter 0.3 to 0.4 m. These were
+  listed for confirmation with the recommendations. The user's agreement is
+  read as covering them, and the bed's length and width are still frozen only
+  after the pilot (R7).
 
 ## Concerns recorded while drafting
 
@@ -337,8 +422,9 @@ about 1.6 by 1.6 m, cylinder diameter 0.3 to 0.4 m.
   parked" is therefore not exact. The code is left as it is, so the first
   study still reproduces. The second design rests with a hold reference
   (`removal.rest`).
-- Removing the bucket's soil relies on two private Newton attributes (R9) and
-  has not run on a GPU. If the check fails, the fallback is to keep the dump
-  motion and the larger bed.
+- Removing the bucket's soil relies on two private Newton attributes (R9).
+  The GPU check passed on Newton 1.8.0. A Newton upgrade can break it, and the
+  check must be rerun after one. The fallback is to keep the dump motion and
+  the larger bed.
 - The bevelled lip is a hypothesis. Part of the soil on the rim is soil the
   bucket pushes without carrying, which a sharper lip may not change.

@@ -2731,9 +2731,22 @@ Open limits of the whole study, unchanged by this batch:
 - Episodes 6 to 9 ran on Narval with a separately built environment (same versions, no open3d).
 
 
-## Second hole design (draft `SPECS/newton_earth_hole_v2_plan.md`, not approved)
+## Second hole design (`SPECS/newton_earth_hole_v2_plan.md`, approved 2026-12-13)
 
-### Check of the cycle without dumping, requirement R9 (code written and run on a CPU, 2026-12-13; GPU run not done)
+### Decisions and plan, 2026-12-13
+
+- The user answered every open question of the specification. Newton CEM is compared on hole depths
+  0.05, 0.10 and 0.15 m, and the two deepest holes run with the heuristic and the learned model only.
+  About 1,500 transitions are collected. Energy is compared across all episodes per kg removed. One
+  learned model serves every hole size and never sees the target. The bevelled lip is adopted only if
+  rim soil falls by 30 % or more and the bucket load by less than 10 %.
+- A gradient method on the simulator was explored and deferred. Newton 1.8.0's implicit MPM and
+  MuJoCo-Warp 3.17.0 both switch off Warp's backward pass, so automatic differentiation of the current
+  simulation is not available. The findings are in the specification under R10.
+- The task plan is `TASKS/newton_earth_hole_v2.md`, eleven batches. Batch 1 (the cycle without
+  dumping) is built and passed on a GPU. It has had no review round. No other batch is started.
+
+### Check of the cycle without dumping, requirement R9 (GPU run passed on Narval, 2026-12-13)
 
 - What changed: `dig.cycle_without_dump` returns the approach, cut and curl of `dig.cycle`, starting at
   the park pose turned to the previous cycle's swing angle. `Episode.remove_particles` clears the
@@ -2759,9 +2772,27 @@ Open limits of the whole study, unchanged by this batch:
     bucket equalled the removed weight within 0.001 % (for example 38.09 N for 3.883 kg), and was 0 N
     after removal. The bed's 99.9th-percentile displacement in the 0.5 s after removal was 1.3 to
     2.0 mm, against 1.5 to 3.1 mm in the 0.5 s before.
-- Not done: the GPU run at the first study's resolution through the captured CUDA graph
-  (`scripts/narval/removal_check.sbatch`), the GPU test in `tests/test_earth_hole_removal.py`, and
-  saving and restoring the flag arrays in `branching.py` for the planners. No review round yet.
+- Run on Narval, 2026-12-13: job 12287179 (`scripts/narval/removal_check.sbatch`, allocation
+  `def-mmehride_gpu`, node ng10606, one A100-SXM4-40GB, commit `59bb67a`), 5 min 26 s in total. The CPU
+  tests passed there (2 passed, 1 deselected). The check at the first study's resolution (243,000
+  particles per world, two worlds, captured CUDA graph) passed all eight checks in 3 min 37 s. Results
+  are in `results/earth_hole_v2/removal_check/` (`removal_check.json`, the job output and
+  `video/episode.mp4`, copied to the Mac).
+
+  | Stroke | World | Swing (rad) | Removed (kg) | Force before (N) | Weight error | Force after (N) | Bed move before, p99.9 (mm) | Bed move after, p99.9 (mm) |
+  |---|---|---|---|---|---|---|---|---|
+  | 1 | 0 | 0.0 | 6.03 | 59.15 | 0.03 % | 0 | 0.64 | 0.48 |
+  | 1 | 1 | 0.2 | 6.01 | 59.02 | 0.06 % | 0 | 0.42 | 0.23 |
+  | 2 | 0 | 0.4 | 6.56 | 64.45 | 0.16 % | 0 | 0.46 | 0.24 |
+  | 2 | 1 | 0.6 | 6.46 | 63.38 | 0.07 % | 0 | 0.63 | 0.30 |
+
+  Every stroke was feasible and passed the physics checks. Estimated pump energy was 2,397 to 2,450 J
+  per cycle (a quasi-static estimate, not measured consumption). One 8.5 s cycle of two worlds took
+  68 s of wall time. Single particles still moved up to 0.10 m in the 0.5 s after removal, against up
+  to 0.42 m before. Where those particles are was not checked.
+- Not done: the GPU test in `tests/test_earth_hole_removal.py` (the job runs the same check at full
+  resolution instead), and saving and restoring the flag arrays in `branching.py` for the planners. No
+  review round yet.
 - Found on the way: `Episode.settle` after a cycle replays the first second of that cycle's approach,
   so the first study's final settle did not hold the machine at the park pose. In an air run the
   bucket's lowest corner stayed at 0.53 m, above the 0.26 m bed. The code is unchanged. Details are in
