@@ -3122,9 +3122,54 @@ live buffers.
 
 ### Batch 4: fixed deeper bed and benchmark, 2026-12-13
 
-Implemented locally; GPU qualification and measured world-count selection remain
-pending. No remote machine was contacted. The frozen bevelled-lip work above is
-unchanged. The new scene uses the blunt bucket until that separate decision.
+The GPU job passed on Narval on 2026-12-14 (job 12317451, one A100, 1 h 32 min,
+exit code 0). Results are in `results/earth_hole_v2/bed/`. The text below this
+block was written before the job and its CPU numbers are code-path tests.
+
+GPU results:
+
+- CPU tests on Narval: 69 passed.
+- Settled bed: 547,200 particles, captured graph used, every check passed.
+  Static momentum residual 4.0e-8 against a limit of 0.01.
+- Benchmark, three repeats per count, one full `dig_step` (10.5 simulated
+  seconds). All rows feasible with valid physics.
+
+  | Worlds | Seconds per cycle per world | Stepping seconds | GPU memory (GB) |
+  | ---: | ---: | ---: | ---: |
+  | 1 | 77.3 | 77.1 | 1.33 |
+  | 2 | 55.9 | 111.6 | 2.09 |
+  | 3 | 47.1 | 140.8 | 3.03 |
+  | 4 | 42.5 | 169.4 | 4.00 |
+  | 6 | 47.0 | 281.3 | 5.89 |
+  | 8 | 44.3 | 353.4 | 7.79 |
+
+  The rule (smallest count within 5 % of the best) picks 4 worlds. The measured
+  42.5 to 47 s per cycle per world replaces the spec's 50 s estimate. One world
+  alone costs 77 s per cycle.
+- Floor check, deepest cut (lip 0.29 m below the original surface, from a pit
+  0.20 m deep). Both strokes feasible with valid physics. The ground under the
+  stroke differed by 2.6 mm at most, against the 5 mm limit.
+
+  | Quantity | Floor at -0.24 m | Floor at -0.36 m | Change |
+  | --- | ---: | ---: | ---: |
+  | Estimated energy (J) | 3080.9 | 3037.4 | -1.4 % |
+  | Peak boom torque (Nm) | 695.1 | 617.1 | -11.2 % |
+  | Peak stick torque (Nm) | 737.1 | 689.4 | -6.5 % |
+  | Peak bucket torque (Nm) | 246.0 | 236.3 | -3.9 % |
+  | Peak swing torque (Nm) | 17.3 | 10.0 | -7.3 Nm |
+  | Largest tracking error (mm), limit 50 | 39.2 | 36.6 | |
+  | Lowest bucket corner above the floor (m) | 0.179 | 0.299 | |
+
+  The floor matters more here than in the first study, which saw 0.2 % in
+  energy and at most 5 % in peak torque. At the deepest cut the 0.5 m bed
+  raises peak boom torque by about 11 %. Energy, the study's measure, moves by
+  1.4 %. Peak torques stay far below their limits (boom 2,400 Nm). Two caveats
+  from the review: the lowered bed settles 1.4 mm more, so its cut is about
+  1.5 % shallower, and seeds moved peak stick torque by up to 2.6 % in the
+  first study. The bed depth is the user's decision. Work continues on the
+  0.5 m bed.
+
+The new scene uses the blunt bucket until the separate lip decision.
 
 `configs/earth_hole_v2/scene.json` extends the first study's pilot. Its box is
 x = [-0.5, 1.1], y = [-0.8, 0.8], z = [-0.24, 0.26] m. The existing jittered

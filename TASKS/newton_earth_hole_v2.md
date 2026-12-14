@@ -174,8 +174,11 @@ study's settled states the reading is within 0.5 percentage points of a grid-fre
 
 ### Batch 4: the new bed, with a benchmark
 
-Status: code reviewed, two rounds, the second with no blockers. The GPU job
-(`scripts/narval/bed_benchmark.sbatch`) is the remaining step. Depends on Batch 1.
+Status: done 2026-12-14. Two review rounds, the second with no blockers. The GPU job passed on
+Narval (job 12317451, 1 h 32 min). Measured: 42.5 to 47 s per cycle per world at 3 to 8 worlds,
+77 s with one world, 7.8 GB at 8 worlds, 4 worlds chosen. Floor check at the deepest cut: energy
+changes by 1.4 % and peak boom torque by 11.2 % with the floor 0.12 m lower, more than the first
+study's 0.2 % and 5 %. See `PROGRESS.md`. Depends on Batch 1.
 
 Scope: the fixed bed of the spec in a new scene config, one dig step shared by everything that
 follows, and the measured cost per cycle.
@@ -391,11 +394,12 @@ the first study.
 
 ## Open questions
 
-These do not block Batches 2 to 4.
 
 1. The wedge lip. It digs a bigger cut than the blunt lip, so the code cannot adopt it. The user
    decides after Batch 2's GPU run.
-2. Scenes per hole and which diameters enter the frozen study. The first study ran three scenes
+2. Bed depth. Batch 4 measured that the 0.5 m bed raises peak boom torque by about 11 % at the
+   deepest cut (energy by 1.4 %). Work continues on 0.5 m unless the user asks for a deeper bed.
+3. Scenes per hole and which diameters enter the frozen study. The first study ran three scenes
    per method. Batch 10 freezes this from the measured cost per episode.
 
 ## Review history

@@ -133,8 +133,10 @@ replanning every cycle.
   random actions.
 - Cost to plan with: the first study took about 42 s of A100 time per
   transition (15,871 s for 384 transitions). With the larger bed of R7 and the
-  shorter cycle of R9 the estimate is about 50 s. Size: about 1,500
-  transitions (user decision, 2026-12-13).
+  shorter cycle of R9 the estimate was about 50 s. Measured on 2026-12-14
+  (Narval job 12317451): 42.5 s per cycle per world at 4 worlds, 44 to 47 s at
+  3, 6 and 8 worlds, 77 s with one world. Size: about 1,500 transitions (user
+  decision, 2026-12-13).
 
 ### R6. Comparison
 
@@ -264,7 +266,7 @@ replanning every cycle.
   positions must be saved and restored with it.
 - Cost (estimate): half the simulated time per cycle and 2.3 times the
   particles (R7) give about 50 s of A100 time per dig cycle, against 42 s in
-  the first study.
+  the first study. Measured: 42.5 s at 4 worlds (see R4).
 
 ### R10. Gradient search on the simulator itself (explored 2026-12-13, deferred by the user)
 
