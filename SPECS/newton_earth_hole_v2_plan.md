@@ -110,6 +110,11 @@ replanning every cycle.
 - The bevel is adopted only if the soil left on the rim falls by 30 % or more
   and the bucket load falls by less than 10 % (user decision, 2026-12-13). If
   it does not, the study keeps the current bucket and says so.
+- Result, 2026-12-14 (Narval job 12335535): a chamfer of the top front edge
+  cut rim soil by 6.3 % and bucket load by 5.3 %. It is not adopted. A 50 mm
+  wedge added in front raised bucket load by 59.6 % and rim soil by 12.4 %,
+  because it digs a bigger cut. It fails the rule too. The study keeps the
+  blunt lip unless the user chooses the wedge.
 
 ### R4. Learned model architecture
 

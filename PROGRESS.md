@@ -2908,6 +2908,32 @@ and gave six false passes. After the repair, code minus cube sum ranges from -0.
 
 ### Bevelled lip and matched single strokes, 2026-12-13
 
+**GPU result, 2026-12-14 (Narval job 12335535, one A100, 15 min 54 s, exit 0).**
+Commit `08b53ec`. All 24 strokes are feasible with valid physics, on 243,000
+particles with the captured graph. Outputs are in
+`results/earth_hole_v2/lip_pilot/`. Energy is a quasi-static estimate, not
+measured consumption. Means over the eight strokes of each lip:
+
+| Lip | Bucket load (kg) | Rim soil (kg) | Rim share of displaced soil | Estimated energy (J) | Energy per kg loaded (J/kg) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Blunt | 4.885 | 6.331 | 0.574 | 2332.9 | 477.6 |
+| Chamfer | 4.628 | 5.931 | 0.568 | 2318.3 | 501.0 |
+| Wedge | 7.798 | 7.115 | 0.486 | 2456.6 | 315.0 |
+
+Chamfer against blunt: rim soil falls by 6.3 % (30 % or more is required) and
+bucket load falls by 5.3 % (under 10 % is required). The rim check fails, so
+`adopt_bevel` is false and the blunt lip stays. The chamfer's crossing check
+reads 0.0074 kg, equal to the blunt control, so its excess is zero. Its
+tip-pass mass is 0.111 kg against 0.159 kg for the blunt control. The weak
+coverage of the chamfer's crossing check does not matter for this decision,
+because the rim check fails on its own.
+
+Wedge against blunt: bucket load rises by 59.6 % and rim soil rises by 12.4 %.
+The wedge digs about 25 mm deeper and 50 mm further, so this is a bigger cut,
+not a cleaner one. It fails the rim rule. Its gated crossing mass is zero and
+its tip-pass mass is 0.030 kg (0.3 % of peak cavity mass). The code never
+adopts the wedge. The user decides.
+
 The optional `excavator.lip_bevel` now accepts a zero extension. It moves the
 same front-face vertices of the MPM collider as the 50 mm wedge. With zero
 extension only the four top vertices move, leaving a 5 mm front edge inside

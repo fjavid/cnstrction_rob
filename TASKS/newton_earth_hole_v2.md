@@ -77,12 +77,12 @@ batches:
 
 ### Batch 2: bevelled lip, single-stroke pilot
 
-Status: code written. Four review rounds. The user decided on 2026-12-14 that the chamfer may be
-adopted with a leak check that covers only its rear half, stated in the output. Round 5 then
-found that the range given to the user was too favourable (see the review history), so the code's
-`adopt_bevel` goes back to the user for confirmation after the GPU run. The notes and the tip-pass
-comparison are in. The GPU run has not happened yet. Depends on Batches 1 and 3 (rim
-soil is measured with Batch 3's function).
+Status: GPU run done 2026-12-14 (Narval job 12335535, 16 min, exit 0, commit `08b53ec`). Five
+review rounds. All 24 strokes are feasible and valid. The chamfer is not adopted: rim soil fell by
+6.3 % (30 % required) and bucket load fell by 5.3 %. The blunt lip stays. The weak coverage of the
+chamfer's crossing check (review rounds 4 and 5) does not affect this, because the rim check fails
+on its own. The wedge loads 59.6 % more soil and leaves 12.4 % more on the rim, because it digs a
+bigger cut. It fails the rim rule. Open: the user's decision on the wedge (open question 1).
 
 Scope: one config key for a bevelled front edge on the bucket's bottom plate, and a paired table of
 single strokes with three lips. Uses the first study's bed, so the lip is the only change.
@@ -401,8 +401,10 @@ the first study.
 ## Open questions
 
 
-1. The wedge lip. It digs a bigger cut than the blunt lip, so the code cannot adopt it. The user
-   decides after Batch 2's GPU run.
+1. The wedge lip. Measured in Batch 2 against the blunt lip, as means of eight strokes: bucket load
+   7.80 against 4.89 kg, rim soil 7.11 against 6.33 kg, estimated energy 2,457 against 2,333 J. It
+   digs about 25 mm deeper and 50 mm further. It fails the adoption rule (rim soil must fall by
+   30 %). Recommendation: keep the blunt lip. The user decides.
 2. Closed, 2026-12-14: the user keeps the 0.5 m bed. Batch 4 measured that it raises peak boom
    torque by about 11 % at the deepest cut (energy by 1.4 %). The report states this limit.
 3. Scenes per hole and which diameters enter the frozen study. The first study ran three scenes
