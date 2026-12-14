@@ -171,11 +171,19 @@ def test_adoption_requires_complete_chamfer_table_and_means_average_stroke_share
     assert result["adopted_lip"] == "blunt"  # mean load is below 90% of blunt
 
 
-@pytest.mark.parametrize("mass,control,passed", [(.4, .4, True), (.2, .4, True), (.61, .4, False),
-                                               (None, .4, False), (.4, None, False)])
-def test_chamfer_crossing_gates_excess_and_requires_both_readings(mass, control, passed):
+@pytest.mark.parametrize("mass,control,tip_mass,tip_control,passed", [
+    (.4, .4, 4., 1., True), (.2, .4, .5, 1., True), (.61, .4, 0., 0., False),
+    (None, .4, 4., 1., False), (.4, None, 4., 1., False),
+    (.4, .4, None, 1., True), (.4, .4, 4., None, True),
+])
+def test_chamfer_crossing_gates_excess_and_requires_both_readings(mass, control, tip_mass, tip_control, passed):
     blunt = run_table(peak=10., control_mass=control)
     chamfer, wedge = run_table(6., 10., mass, peak=20.), run_table(5., 12., .2)
+    if tip_mass is not None:
+        chamfer["solid"]["tip_pass_mass_kg"] = tip_mass
+    if tip_control is not None:
+        blunt["bevel_region_controls"]["chamfer"]["tip_pass_mass_kg"] = tip_control
+    wedge["solid"]["tip_pass_mass_kg"] = 3.
     if mass is None:
         del chamfer["solid"]["gated_crossing_mass_kg"]
     if control is None:
@@ -191,6 +199,20 @@ def test_chamfer_crossing_gates_excess_and_requires_both_readings(mass, control,
         assert crossing["blunt_control_fraction_of_peak_cavity_mass"] == control/10.
         assert crossing["excess_mass_kg"] == pytest.approx(mass-control)
         assert crossing["excess_fraction_of_peak_cavity_mass"] == pytest.approx((mass-control)/20.)
+    # All chamfer tip-pass fractions use the chamfer peak, including the blunt control.
+    tip_excess = tip_mass-tip_control if tip_mass is not None and tip_control is not None else None
+    for key, value in (("tip_pass", tip_mass), ("blunt_control_tip_pass", tip_control), ("tip_pass_excess", tip_excess)):
+        assert crossing[f"{key}_mass_kg"] == value
+        assert crossing[f"{key}_fraction_of_peak_cavity_mass"] == (value/20. if value is not None else None)
+    wedge_crossing = result["comparisons"]["wedge"]["solid_crossing"]
+    assert wedge_crossing["tip_pass_mass_kg"] == 3.
+    assert wedge_crossing["tip_pass_fraction_of_peak_cavity_mass"] == .3
+    assert "tip_pass_excess_mass_kg" not in wedge_crossing
+    for reading in (crossing, wedge_crossing):
+        assert reading["tip_pass_note"] == "Tip passes carry no limit and do not affect adoption."
+        assert not any("tip_pass" in key and ("limit" in key or "pass_flag" in key or "passed" in key) for key in reading)
+    # Even 3 kg of tip-pass excess leaves adoption unchanged at a 0.2 kg gated limit.
+    assert result["adopt_bevel"] is passed
     # A large wedge control cannot cancel the wedge's absolute crossing.
     blunt["bevel_region_controls"]["wedge"] = {"gated_crossing_mass_kg": 10.}
     assert not adoption_decision(blunt, chamfer, wedge)["wedge_solid_crossing_passed"]

@@ -2989,6 +2989,21 @@ Removed particles are excluded. A 65 ms sample can miss a fast crossing.
 Snapshot positions are quantized to 0.1 mm. This does not qualify continuous
 passage or other worlds.
 
+The chamfer gate covers only the rear 6.25 mm of the 12.5 mm chamfer. A leak
+through the front half reads zero gated mass and counts as a tip pass.
+Synthetic chamfer leaks read 0 to 49 % of their true mass on the gate, and
+1.3 to 40 % with a realistic exit under the plate. The low readings occur at
+a 20 mm/s drift along the plate, and the measured median drift of soil there
+is 14 to 18 mm/s. A passing gate therefore gives no upper bound on a chamfer
+leak. Leaks that read 8 to 40 % are bounded at roughly 2.5 to 13 % of peak
+cavity mass. The tip-pass comparison below has no limit and is not a complete
+count either: 10 to 31 % of synthetic chamfer leaks are neither gated nor tip
+passes. The wedge gate reads 79 to 84 % of a synthetic leak. On 2026-12-14
+the user accepted chamfer adoption on the rear-half check. That was before the
+range above was corrected (an earlier note said 8 to 48 %), so `adopt_bevel`
+needs the user's confirmation: `chamfer_adoption_needs_user_confirmation` is
+true in `lip_pilot.json`. The gate rule and adoption criteria stay unchanged.
+
 The final chamfer check subtracts the blunt run's gated mass in the chamfer
 region from the chamfer's gated mass. That excess must be at most 1 % of the
 chamfer run's world-0 peak cavity mass over the dig and rests. A negative
@@ -3005,6 +3020,23 @@ chamfer peak. The control fraction uses the blunt peak, which is also saved.
 The per-lip JSON files are written as each run returns. Their solid summaries
 and blunt controls contain absolute readings, tip passes and sample series,
 without pass flags or limits. The excess check belongs to `lip_pilot.json`.
+
+`limits.chamfer_gate_covered_length_m` is 0.00625 and `limits.chamfer_length_m`
+is 0.0125. `limits.chamfer_gate_coverage_note` and the top-level
+`chamfer_crossing_coverage_note` state the coverage and dated user decision.
+Each per-lip solid summary's `note` states the chamfer and wedge coverage.
+
+`comparisons.chamfer.solid_crossing` also reports `tip_pass_mass_kg`,
+`blunt_control_tip_pass_mass_kg` and `tip_pass_excess_mass_kg`. The control is
+the blunt run's tip-pass mass in the chamfer region. The excess is the
+chamfer reading minus that control. Their fractions are
+`tip_pass_fraction_of_peak_cavity_mass`,
+`blunt_control_tip_pass_fraction_of_peak_cavity_mass` and
+`tip_pass_excess_fraction_of_peak_cavity_mass`. All three use the chamfer
+run's peak cavity mass. The wedge entry reports only its own `tip_pass_mass_kg`
+and `tip_pass_fraction_of_peak_cavity_mass`, using its own peak cavity mass.
+Missing readings give null. Both entries carry `tip_pass_note`: these readings
+have no limit or pass flag and do not affect adoption.
 
 The rule was fixed before any GPU run of this lip pilot. The old 2.5 mm
 interior threshold and tip-only endpoint margin read 0.294 to 1.130 % on the

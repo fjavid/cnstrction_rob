@@ -87,6 +87,14 @@ replanning every cycle.
   range is frozen after the pilot.
 - Nothing but soil may limit the bucket's reach inside this range. R7 sets the
   bed depth for that.
+- User decision, 2026-12-14: the range reads "from 1 cm under the original
+  surface down to 4 cm below the target bottom". The upper end is a ceiling at
+  hole depth minus 0.01 m (0.09 m above the bottom for the 0.10 m hole, 0.24 m
+  for the 0.25 m hole), not a depth every stroke must reach. Each bite is at
+  most 75 mm under the highest ground along the stroke's level run
+  (`LIP_DEPTH_MAX_M`, the first study's measured limit). Reason: at full
+  resolution a first cut 0.16 m under untouched ground was infeasible (tracking
+  error 67 mm against 50 mm). The same range is the planners' search range.
 
 ### R3. Bucket lip
 
@@ -158,6 +166,10 @@ replanning every cycle.
   hole (0.25 m) and the deepest cut of R2 (ground up to 9 cm below the bottom),
   0.16 m of soil stays under the lowest ground the bucket can leave. The first
   study left about 0.13 m.
+- User decision, 2026-12-14: the bed stays 0.5 m deep. Measured on Narval (job
+  12317451) at the deepest cut, lowering the floor by 0.12 m changed the
+  estimated energy by 1.4 % and the peak boom torque by 11.2 %. The floor
+  effect on peak torque is a stated limit of the study.
 - The floor is lowered, not the surface raised, so the soil surface and the
   machine stay at the first study's height.
 - Length and width (the draft's proposal, frozen after the pilot): about 1.6 by

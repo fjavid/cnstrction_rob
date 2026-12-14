@@ -77,8 +77,11 @@ batches:
 
 ### Batch 2: bevelled lip, single-stroke pilot
 
-Status: code written. Blocked after four review rounds on one question for the user (see the
-review history). The GPU run has not happened yet. Depends on Batches 1 and 3 (rim
+Status: code written. Four review rounds. The user decided on 2026-12-14 that the chamfer may be
+adopted with a leak check that covers only its rear half, stated in the output. Round 5 then
+found that the range given to the user was too favourable (see the review history), so the code's
+`adopt_bevel` goes back to the user for confirmation after the GPU run. The notes and the tip-pass
+comparison are in. The GPU run has not happened yet. Depends on Batches 1 and 3 (rim
 soil is measured with Batch 3's function).
 
 Scope: one config key for a bevelled front edge on the bucket's bottom plate, and a paired table of
@@ -219,15 +222,18 @@ Review focus: `dig_step` removes only bucket soil, and the first study's scene i
 
 ### Batch 5: the heuristic under the new rule, one shallow and one deep hole
 
-Status: not started. Depends on Batches 2, 3 and 4.
+Status: code written and repaired once, in review round 2. No GPU run yet. Runs on the blunt lip,
+before Batch 2's decision. Depends on Batches 3 and 4.
 
 Scope: the terrain-reading heuristic adapted to the cylinder-fit rule and the deeper cut range, run
 as full episodes.
 
 Implementation steps:
 
-1. Depth range: the lip may go from 4 cm below to 9 cm above the target bottom
-   (`search.lip_above_bottom_m` becomes `[-0.04, 0.09]` in the new config).
+1. Depth range (user decision, 2026-12-14): the lip may go from 1 cm under the original surface
+   down to 4 cm below the target bottom. `search.lip_above_bottom_m` is `[-0.04, depth - 0.01]`,
+   so `[-0.04, 0.09]` for the 0.10 m hole and `[-0.04, 0.24]` for the 0.25 m hole. The upper end is
+   a ceiling. Each bite is at most 75 mm under the highest ground along the stroke's level run.
 2. Adapt `heuristic.next_actions` to dig until the cylinder is empty, with no spoil zone. It stops
    when the fill share is at or under 2 % or the cycle budget runs out.
 3. Run one episode on the 0.3 m by 0.10 m hole and one on the largest hole, 0.4 m by 0.25 m. Each
@@ -397,8 +403,8 @@ the first study.
 
 1. The wedge lip. It digs a bigger cut than the blunt lip, so the code cannot adopt it. The user
    decides after Batch 2's GPU run.
-2. Bed depth. Batch 4 measured that the 0.5 m bed raises peak boom torque by about 11 % at the
-   deepest cut (energy by 1.4 %). Work continues on 0.5 m unless the user asks for a deeper bed.
+2. Closed, 2026-12-14: the user keeps the 0.5 m bed. Batch 4 measured that it raises peak boom
+   torque by about 11 % at the deepest cut (energy by 1.4 %). The report states this limit.
 3. Scenes per hole and which diameters enter the frozen study. The first study ran three scenes
    per method. Batch 10 freezes this from the measured cost per episode.
 
@@ -433,7 +439,16 @@ the first study.
   8 to 48 % of its true mass, and a leak through the front half reads zero and is counted as a tip
   pass. A pass therefore bounds a leak at roughly 2.5 to 13 % of peak cavity mass, not 1 %. The wedge
   reads 79 to 84 % of a leak and is fine. Open: whether the chamfer may be adopted with this
-  coverage stated, and the notes in the code and docs that state it.
+  coverage stated, and the notes in the code and docs that state it. The user agreed on
+  2026-12-14: adopt on the rear-half check, with the coverage stated in the output.
+- Batch 2, round 5, 2026-12-14, fresh Claude reviewer, notes and tip-pass comparison by Codex:
+  blocked on wording only. The range "8 to 48 %" above was wrong. Round 4's own tables give 0 to
+  49 % for idealised leaks and 1.3 to 40 % with a realistic exit under the plate, and the low
+  readings occur at an ordinary soil drift of 20 mm/s. A passing gate therefore gives no upper
+  bound on a chamfer leak. The orchestrator corrected the text in the code notes, `RUNBOOK.md` and
+  `PROGRESS.md`. The code, arithmetic, tests and job script were clean. Because the user's
+  agreement rested on the wrong range, `adopt_bevel` needs the user's confirmation after the GPU
+  run, together with the tip-pass comparison.
 
 - Batch 4, round 1, 2026-12-13, fresh Claude reviewer, code by Codex: blocked on one finding. The
   floor check pushed a level bucket plate straight down 0.35 m into uncut soil (plate intrusion
@@ -445,6 +460,16 @@ the first study.
   comparison (ground difference 2.6 mm at most). Preview only, not a GPU result: energy -1.35 %,
   peak boom torque -12.3 %, peak stick torque -7.9 % with the floor 0.12 m lower. The floor effect
   on the new bed may be larger than the first study's 0.2 % and 5 %.
+- Batch 5, round 1, 2026-12-14, fresh Claude reviewer, code by Codex: blocked on two findings.
+  `heuristic.cylinder_actions` forced the lip to 0.09 m above the hole bottom, so the deep hole's
+  first cut was 0.160 m under untouched ground. At full resolution on the CPU that stroke was
+  infeasible (tracking error 67.2 mm against 50 mm), and afterwards all 81 candidates failed the
+  reach or moment-arm gates. With shallower bites 36 of 50 strokes build on the same terrain, so
+  the candidate set was the limit, not the soil or the machine. The docs and one test presented
+  the deep stop as a soil result. The shallow hole ran three feasible cycles at full resolution
+  but with 3.6 mm of tracking margin, and its fill was still 27.4 % after three cycles (the coarse
+  run passed in two). Repair by a fresh Codex agent: bite bounded at 75 mm under the highest
+  ground along the stroke, shallower retries, and a reach-limit label on stops with no stroke.
 
 ## Final acceptance criteria
 

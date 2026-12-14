@@ -29,6 +29,7 @@ MINIMUM_RIM_REDUCTION = .30
 MAXIMUM_LOAD_LOSS = .10
 MAXIMUM_CROSSING_FRACTION = CONTACT_LIMITS["closed_wall_passage_fraction_of_peak_cavity_mass"]
 MINIMUM_CROSSING_MARGIN_M = .00625  # First study's quarter-wall penetration reference.
+CHAMFER_LENGTH_M = .0125  # Half the first study's 25 mm wall, with zero lip extension.
 LIMITS = {"minimum_mean_rim_reduction_fraction": MINIMUM_RIM_REDUCTION,
           "maximum_mean_bucket_load_loss_fraction_exclusive": MAXIMUM_LOAD_LOSS,
           "maximum_chamfer_excess_crossing_fraction_of_peak_cavity_mass": MAXIMUM_CROSSING_FRACTION,
@@ -36,6 +37,18 @@ LIMITS = {"minimum_mean_rim_reduction_fraction": MINIMUM_RIM_REDUCTION,
           "solid_crossing_world": 0,
           "minimum_crossing_tip_and_side_distance_m": MINIMUM_CROSSING_MARGIN_M,
           "minimum_crossing_interior_depth_m_exclusive": MINIMUM_CROSSING_MARGIN_M,
+          "chamfer_gate_covered_length_m": CHAMFER_LENGTH_M-MINIMUM_CROSSING_MARGIN_M,
+          "chamfer_length_m": CHAMFER_LENGTH_M,
+          "chamfer_gate_coverage_note": "The chamfer gate covers only the rear 6.25 mm of the 12.5 mm chamfer. "
+                                        "A front-half leak reads zero gated mass and counts as a tip pass. "
+                                        "Synthetic chamfer leaks read 0 to 49 % of their true mass on the gate, "
+                                        "and 1.3 to 40 % with a realistic exit under the plate. The low readings occur at "
+                                        "a 20 mm/s drift along the plate; the measured median drift is 14 to 18 mm/s. "
+                                        "A passing gate therefore gives no upper bound on a chamfer leak. "
+                                        "Read it with the tip-pass comparison, which has no limit and is not a complete count: "
+                                        "10 to 31 % of synthetic chamfer leaks are neither gated nor tip passes. "
+                                        "The user accepted adoption on the rear-half check on 2026-12-14, before this range "
+                                        "was corrected. adopt_bevel needs the user's confirmation.",
           "required_strokes_per_lip": len(STROKES), "every_stroke_feasible_and_valid": True}
 
 
@@ -80,21 +93,32 @@ def adoption_decision(blunt, chamfer, wedge):
         rows = tables[name]
         solid = runs[name].get("solid") or {}
         mass, peak = solid.get("gated_crossing_mass_kg"), solid.get("peak_cavity_mass_kg")
+        tip_mass = solid.get("tip_pass_mass_kg")
         limit = MAXIMUM_CROSSING_FRACTION*peak if peak is not None else None
         crossing = {"basis": "excess_over_blunt_control" if name == "chamfer" else "absolute",
                     "absolute_mass_kg": mass, "peak_cavity_mass_kg": peak,
                     "absolute_fraction_of_peak_cavity_mass": mass/peak if mass is not None and peak else None,
+                    "tip_pass_mass_kg": tip_mass,
+                    "tip_pass_fraction_of_peak_cavity_mass": tip_mass/peak if tip_mass is not None and peak else None,
+                    "tip_pass_note": "Tip passes carry no limit and do not affect adoption.",
                     "limit_fraction_of_peak_cavity_mass": MAXIMUM_CROSSING_FRACTION, "limit_mass_kg": limit}
         tested_mass = mass
         if name == "chamfer":
             control = blunt.get("bevel_region_controls", {}).get("chamfer", {})
             control_mass, control_peak = control.get("gated_crossing_mass_kg"), control.get("peak_cavity_mass_kg")
+            control_tip_mass = control.get("tip_pass_mass_kg")
+            tip_excess = tip_mass-control_tip_mass if tip_mass is not None and control_tip_mass is not None else None
             tested_mass = mass-control_mass if mass is not None and control_mass is not None else None
             crossing.update(blunt_control_mass_kg=control_mass, blunt_control_peak_cavity_mass_kg=control_peak,
                             blunt_control_fraction_of_peak_cavity_mass=(control_mass/control_peak
                                 if control_mass is not None and control_peak else None),
                             excess_mass_kg=tested_mass,
-                            excess_fraction_of_peak_cavity_mass=tested_mass/peak if tested_mass is not None and peak else None)
+                            excess_fraction_of_peak_cavity_mass=tested_mass/peak if tested_mass is not None and peak else None,
+                            blunt_control_tip_pass_mass_kg=control_tip_mass,
+                            blunt_control_tip_pass_fraction_of_peak_cavity_mass=(control_tip_mass/peak
+                                if control_tip_mass is not None and peak else None),
+                            tip_pass_excess_mass_kg=tip_excess,
+                            tip_pass_excess_fraction_of_peak_cavity_mass=tip_excess/peak if tip_excess is not None and peak else None)
         rim1, load1 = means[name]["mean_rim_soil_mass_kg"], means[name]["mean_bucket_load_kg"]
         checks = {"full_paired_table": len(tables["blunt"]) == len(rows) == len(STROKES),
                   "every_stroke_feasible_and_valid": all(row["feasible"] and row["valid_physics"] for row in [*tables["blunt"], *rows]),
@@ -107,6 +131,8 @@ def adoption_decision(blunt, chamfer, wedge):
     adopted = all(comparisons["chamfer"]["checks"].values())
     wedge_checks = comparisons["wedge"]["checks"]
     return {"adopt_bevel": adopted, "adopted_lip": "chamfer" if adopted else "blunt",
+            "chamfer_crossing_coverage_note": LIMITS["chamfer_gate_coverage_note"],
+            "chamfer_adoption_needs_user_confirmation": True,
             "adoption_checks": comparisons["chamfer"]["checks"], "means": means, "comparisons": comparisons,
             "wedge_meets_ratios": wedge_checks["rim_reduction"] and wedge_checks["load_retention"],
             "wedge_solid_crossing_passed": wedge_checks["solid_crossing_world_0"],
@@ -206,6 +232,9 @@ def solid_summary(steps, peak_cavity_mass):
                     "State continues across dig and rests; removed particles are excluded. "
                     "These are absolute readings, without a pass flag or limit. The final pilot gates chamfer excess over "
                     "the blunt chamfer-region control and wedge absolute mass at 1% of each bevel's peak cavity mass. "
+                    "The chamfer gate covers only the rear 6.25 mm of its 12.5 mm length; a front-half leak reads zero gated mass as a tip pass. "
+                    "The chamfer gate reads 0 to 49 % of a synthetic leak (1.3 to 40 % with a realistic exit under the plate), "
+                    "so a pass gives no upper bound on a chamfer leak; the wedge gate reads 79 to 84 % of a synthetic leak. "
                     "A 65 ms sample can miss a fast crossing. This does not qualify continuous passage or other worlds."}
 
 
