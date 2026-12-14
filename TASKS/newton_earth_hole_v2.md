@@ -46,8 +46,8 @@ Newton CEM.
 
 ### Batch 1: cycle without dumping and removal of the bucket's soil
 
-Status: built and run 2026-12-13. The GPU check passed all eight checks on Narval (job 12287179).
-Not reviewed yet.
+Status: done 2026-12-13. The GPU check passed all eight checks on Narval (job 12287179). Review
+round 1 found no blockers.
 
 Scope: `dig.cycle_without_dump`, `Episode.remove_particles`, `Episode.active_particles`,
 `removal.check_removal`, `simulate.soil_checks(removed_mass_kg=...)`, `validate --check removal`,
@@ -59,13 +59,25 @@ Implementation steps: done.
 Validation: done. CPU tests pass (2 passed, 1 GPU test skipped). Results are in
 `results/earth_hole_v2/removal_check/`.
 
-Review notes: run one review round on commit `59bb67a` before Batch 2 builds on it. Review focus:
-the in-place change of the solver's two private flag arrays, and the `removed_mass_kg` term in the
-momentum check.
+Review notes: round 1, a fresh Claude reviewer on commit `59bb67a`, no blockers. It checked the
+flag mechanism against the Newton 1.8.0 source and with a CPU probe. Findings carried into later
+batches:
+
+- The 10 m shift is required, not cosmetic. With `collider_basis="pic27"` the collision nodes come
+  from all binned particles without a flag check, and the shift is what takes a removed particle
+  out of that set.
+- `Episode.remove_particles` is not idempotent. A particle passed twice is shifted again and its
+  mass counted again. Batch 4 fixes this.
+- `bed_does_not_move_on_removal` compares with the drift before removal only, so it passes for any
+  disturbance when that drift is large. Batch 4 adds an absolute cap.
+- `branching.load` restores the solver's two flag copies and skips `soil_model.particle_flags`, and
+  `branching.branch` copies no flags. Batch 7 covers both.
+- The GPU test `test_removal_check_gpu_run_passes_at_8_particles_per_cell` had never run. It ran on
+  Narval after the review, see `PROGRESS.md`.
 
 ### Batch 2: bevelled lip, single-stroke pilot
 
-Status: not started. Depends on Batch 1.
+Status: not started. Depends on Batches 1 and 3 (rim soil is measured with Batch 3's function).
 
 Scope: one config switch for a bevelled front edge on the bucket's bottom plate, the contact
 checks for that bucket, and a paired table of single strokes with the blunt and the bevelled lip.
@@ -107,7 +119,7 @@ two lips may then give the same result. That is a valid outcome and means the bl
 
 ### Batch 3: the cylinder-fit rule, measured on known particle scenes
 
-Status: not started. Depends on nothing. Runs on a CPU, so it can go in parallel with Batch 2.
+Status: not started. Depends on nothing. Runs on a CPU. It goes before Batch 2.
 
 Scope: the new pass rule and the new planner score as plain functions, tested on synthetic
 particle scenes. No simulation.
@@ -150,6 +162,9 @@ Implementation steps:
 2. Add `dig_step(episode, references, removed)`: run the cycle, rest 1 s, remove every particle more
    than 0.15 m above the settled surface, rest again, and return the record, the metrics, the
    checks and the removed mass. `removal.check_removal` calls it too, so there is one copy.
+   From the review of Batch 1: `Episode.remove_particles` ignores particles that are already
+   removed (`mask &= self.active_particles()`), `bed_does_not_move_on_removal` gets an absolute cap
+   next to its relative one, and a CPU test covers `soil_checks(removed_mass_kg=...)`.
 3. Run the world-count benchmark on the new bed (1, 2, 3, 4, 6, 8 worlds) with `benchmark.py`, and
    note the GPU memory at each count.
 4. Floor check: one stroke at the deepest allowed cut, repeated with the floor 0.12 m lower.
@@ -224,7 +239,9 @@ Implementation steps:
 
 1. `branching.save`, `load` and `branch` also carry the three particle flag arrays
    (`soil_model.particle_flags` and the solver's two private copies). Parked positions already
-   travel with the particle positions.
+   travel with the particle positions. As the code stands, `load` restores the solver's two copies
+   and skips `soil_model.particle_flags`, so `Episode.active_particles` would hit its assert, and
+   `branch` copies no flags at all.
 2. Each candidate world runs `dig_step`, so it removes its own bucket soil.
 3. `planning.Planner` gets the new score and the dump-free cycle through the new config. The first
    study's merit stays for the first study's configs.
@@ -346,7 +363,8 @@ These do not block Batches 2 to 4.
 
 ## Review history
 
-None yet.
+- Batch 1, round 1, 2026-12-13, fresh Claude reviewer, commit `59bb67a`: no blockers. Three
+  suggestions and three missing tests, all placed in Batches 4 and 7 or run since (see Batch 1).
 
 ## Final acceptance criteria
 
