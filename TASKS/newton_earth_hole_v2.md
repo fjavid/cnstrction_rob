@@ -82,7 +82,7 @@ review rounds. All 24 strokes are feasible and valid. The chamfer is not adopted
 6.3 % (30 % required) and bucket load fell by 5.3 %. The blunt lip stays. The weak coverage of the
 chamfer's crossing check (review rounds 4 and 5) does not affect this, because the rim check fails
 on its own. The wedge loads 59.6 % more soil and leaves 12.4 % more on the rim, because it digs a
-bigger cut. It fails the rim rule. Open: the user's decision on the wedge (open question 1).
+bigger cut. It fails the rim rule. The user decided on 2026-12-14 to keep the blunt lip. Batch 2 is done.
 
 Scope: one config key for a bevelled front edge on the bucket's bottom plate, and a paired table of
 single strokes with three lips. Uses the first study's bed, so the lip is the only change.
@@ -222,7 +222,7 @@ Review focus: `dig_step` removes only bucket soil, and the first study's scene i
 
 ### Batch 5: the heuristic under the new rule, one shallow and one deep hole
 
-Status: code written and repaired once, in review round 2. No GPU run yet. Runs on the blunt lip,
+Status: code written and repaired twice, waiting for review round 3. No GPU run yet. Runs on the blunt lip,
 before Batch 2's decision. Depends on Batches 3 and 4.
 
 Scope: the terrain-reading heuristic adapted to the cylinder-fit rule and the deeper cut range, run
@@ -401,10 +401,9 @@ the first study.
 ## Open questions
 
 
-1. The wedge lip. Measured in Batch 2 against the blunt lip, as means of eight strokes: bucket load
-   7.80 against 4.89 kg, rim soil 7.11 against 6.33 kg, estimated energy 2,457 against 2,333 J. It
-   digs about 25 mm deeper and 50 mm further. It fails the adoption rule (rim soil must fall by
-   30 %). Recommendation: keep the blunt lip. The user decides.
+1. Closed, 2026-12-14: the user keeps the blunt lip. The wedge loaded 7.80 against 4.89 kg per
+   stroke and left 7.11 against 6.33 kg on the rim, because it digs about 25 mm deeper and 50 mm
+   further. It fails the adoption rule (rim soil must fall by 30 %).
 2. Closed, 2026-12-14: the user keeps the 0.5 m bed. Batch 4 measured that it raises peak boom
    torque by about 11 % at the deepest cut (energy by 1.4 %). The report states this limit.
 3. Scenes per hole and which diameters enter the frozen study. The first study ran three scenes
@@ -472,6 +471,17 @@ the first study.
   but with 3.6 mm of tracking margin, and its fill was still 27.4 % after three cycles (the coarse
   run passed in two). Repair by a fresh Codex agent: bite bounded at 75 mm under the highest
   ground along the stroke, shallower retries, and a reach-limit label on stops with no stroke.
+- Batch 5, round 2, 2026-12-14, fresh Claude reviewer: blocked on four findings. (1) Both job
+  scripts rendered the video on EGL device 1, which is several times slower than device 0, so the
+  video step would time out. (2) The 2,700 s cap on the CPU tests was sized from the Mac; Narval
+  needs about 3,400 s. (3) The bite bound read the machine's own spoil heap (50 to 75 mm above
+  grade) as ground, so the deep hole's second cut was 26.9 mm and removed 3.37 kg. With the ground
+  clipped at grade the same cycle cut 75 mm and removed 5.98 kg, feasible, at full resolution.
+  (4) In a 0.15 m deep hole-shaped pit a bite 51 mm under the pit floor missed the cut deadline
+  (31.9 mm against 30 mm) at full resolution, and the episode would stop there. A bite 29 mm under
+  the floor of a 0.20 m pit was feasible (22.4 mm). Repair by a fresh Codex agent: device 0, a
+  4,500 s test cap, ground clipped at grade, and a largest bite that falls from 75 mm at grade to
+  30 mm at 0.12 m under grade. Budgets raised to 16 cycles (shallow) and 60 (deep).
 
 ## Final acceptance criteria
 
