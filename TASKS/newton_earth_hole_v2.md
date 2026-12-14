@@ -88,16 +88,25 @@ Out of scope: the new bed, the new pass rule, any planner.
 Implementation steps:
 
 1. Add the bevel to the bucket's collider mesh. `scene.union_mesh` builds the bucket from
-   axis-aligned boxes only, so the bevel is made after it, by moving the vertices on the lower front
-   edge of the bottom plate. The mesh keeps its topology and stays watertight. Starting geometry:
-   the plate stays 25 mm thick, the front 50 mm of its underside slopes up to a 5 mm front edge. A
-   config key under `excavator` turns it on. The default is off.
-2. Keep the lip reference point and `machine.bucket_corners` where they are, so both lips follow
-   the same path.
+   axis-aligned boxes only, so the bevel is made after it, by moving the eight or so vertices of the
+   bottom plate's front face. The mesh keeps its topology and stays watertight. Starting geometry:
+   a wedge added in front of the plate, as the spec says. Its tip is 50 mm ahead of the plate's
+   present front face and 5 mm tall, its underside is flat and level with the plate's underside,
+   and its top slopes up to the bucket's floor where the side walls begin. Soil rides up the slope
+   into the bucket. A config key under `excavator` turns it on. The default is off.
+2. Both lips follow the same path: the lip reference point does not move. Any clearance check
+   that uses the bucket's outline (`machine.bucket_corners`) includes the wedge's tip when the
+   bevel is on.
 3. Repeat the first study's wall-crossing and floor-leak checks for the bevelled bucket
    (`contact.watertight`, `contact.qualify` and the passage monitors of `validate --check pilot`).
+   The wedge is thinner than the 40 mm grid, so the pilot also reports the soil mass found inside
+   the wedge's solid and the soil that crossed it.
 4. Write `lip_pilot`: 8 worlds, one stroke each on untouched ground, at the swing angles and lip
-   depths of a small fixed table. Run it once per lip. Each stroke is `dig.cycle_without_dump`, a
+   depths of a small fixed table. Rim soil is measured with Batch 3's `cylinder_fill`, against a
+   cylinder centred under each stroke. From the review of Batch 3, done first in this batch: the rim
+   figure counts every particle that is not removed (today it drops resting soil the airborne test
+   flags and reports it nowhere), a test asserts rim soil is zero for soil left inside the hole, and
+   the unused `cylinder_weights` field is deleted. Run it once per lip. Each stroke is `dig.cycle_without_dump`, a
    rest, and `Episode.remove_particles`. Per stroke report the bucket load (removed kg), the soil
    from inside the cylinder that ends on the ground outside it (rim soil), estimated energy, peak
    torques, feasibility and validity.
@@ -119,14 +128,16 @@ two lips may then give the same result. That is a valid outcome and means the bl
 
 ### Batch 3: the cylinder-fit rule, measured on known particle scenes
 
-Status: not started. Depends on nothing. Runs on a CPU. It goes before Batch 2.
+Status: done 2026-12-13. Three review rounds, the third with no blockers. 31 CPU tests pass and
+`validate --check cylinder` passes ten of ten checks.
 
 Scope: the new pass rule and the new planner score as plain functions, tested on synthetic
 particle scenes. No simulation.
 
 Implementation steps:
 
-1. Add `cylinder_fill(final_points, masses, config, removed=None)` next to `metrics.evaluate_hole`.
+1. Add `cylinder_fill(initial_points, final_points, masses, config, removed=None)` next to
+   `metrics.evaluate_hole`.
    It returns the share of the cylinder's volume that holds soil, measured from the supported
    surface on the 20 mm grid, plus the hole's passed flag at the 2 % tolerance. Removed particles
    are left out of the terrain, as `evaluate_hole` does with its `in_bucket` mask.
@@ -145,6 +156,11 @@ Acceptance criteria: the tests pass, and a table of the fill share against the g
 the measurement floor (the spec expects about 0.9 %).
 
 Review focus: the fill share on cells cut by the cylinder's edge.
+
+Review notes: see the review history. Result: an empty cylinder reads 0.2 to 0.5 % with a little
+clearance and 0.75 to 1.46 % with a vertical wall exactly at the radius, at the 13.33 mm particle
+spacing. So the round edge can use up to 73 % of the 2 % tolerance. On 70 cylinders cut from the first
+study's settled states the reading is within 0.5 percentage points of a grid-free reference.
 
 ### Batch 4: the new bed, with a benchmark
 
@@ -365,6 +381,15 @@ These do not block Batches 2 to 4.
 
 - Batch 1, round 1, 2026-12-13, fresh Claude reviewer, commit `59bb67a`: no blockers. Three
   suggestions and three missing tests, all placed in Batches 4 and 7 or run since (see Batch 1).
+- Batch 3, round 1, 2026-12-13, fresh Claude reviewer, code by Codex: blocked. In grid cells cut by
+  the cylinder's bottom plane the cell's cylinder fraction was multiplied by its soil fraction, so an
+  empty 0.10 m hole read 3.96 % and failed. The check used 20 mm particles aligned with the grid,
+  which hid it. Fixed by a fresh Codex agent.
+- Batch 3, round 2, fresh Claude reviewer: blocked. Loose soil resting more than 60 mm above the
+  firm ground was dropped as airborne. On the first study's settled states the code read up to 12.4
+  points low and passed 6 cylinders holding 3.5 to 12 % soil. Fixed by a fresh Codex agent.
+- Batch 3, round 3, fresh Claude reviewer: no blockers. 20 of 24 mutations of the function are
+  caught by the tests. Suggestions carried into Batch 2.
 
 ## Final acceptance criteria
 

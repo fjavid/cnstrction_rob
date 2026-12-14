@@ -19,7 +19,7 @@ from itertools import product
 
 import numpy as np
 
-from .target import LOCATIONS, ORIGINS, classify, footprint_distance, local_xy, make_target, region_weights
+from .target import LOCATIONS, ORIGINS, classify, coverage, footprint_distance, local_xy, make_target, region_weights
 
 
 def make_grid(config, spacing=None):
@@ -262,3 +262,116 @@ def evaluate_hole(initial_points, final_points, masses, config, in_bucket=None, 
     fields = {"grid": grid, "weights": w, "initial_surface": h0, "final_surface": h1,
               "initial_ratio": ratio0, "final_ratio": ratio1}
     return metrics, fields
+
+
+def cylinder_fill(initial_points, final_points, masses, config, removed=None):
+    """Return (JSON-ready metrics, grid fields) for the second study's cylinder.
+
+    Every particle not marked removed contributes its cube's overlap with the
+    cylinder, including loose soil above a deep supported floor. Rim mass uses
+    evaluate_hole's resting-soil convention. Initial positions of all particles
+    still define the undug surface.
+    Only cylinder_fill_fraction decides passed; wider/deeper digging and rim
+    soil are reported without limits. No spoil zone or allowed envelope is used.
+    """
+    initial_points = np.asarray(initial_points, dtype=float)
+    final_points = np.asarray(final_points, dtype=float)
+    masses = np.asarray(masses, dtype=float)
+    assert len(initial_points) == len(final_points) == len(masses)
+    removed = np.zeros(len(masses), dtype=bool) if removed is None else np.asarray(removed, dtype=bool)
+    density = config["site"]["bulk_density_kg_m3"]
+    grid = make_grid(config)
+    dx = grid["spacing"]
+    threshold = config["metric"]["occupancy_threshold"]
+    dead_band = config["metric"]["surface_change_dead_band_m"]
+    gap = gap_cells(masses, density, dx)
+    ratio0, _ = occupancy(initial_points, masses, grid, density)
+    # occupancy needs at least one particle to infer its cube stencil.
+    ratio1 = occupancy(final_points[~removed], masses[~removed], grid, density)[0] if (~removed).any() else np.zeros(grid["shape"])
+    h0, _ = supported_surface(np.clip(ratio0, 0, 1), grid, threshold, gap)
+    h1, _ = supported_surface(np.clip(ratio1, 0, 1), grid, threshold, gap)
+
+    x, y, z = [grid["lo"][axis]+(np.arange(grid["shape"][axis])+.5)*dx for axis in range(3)]
+    plan = np.stack(np.meshgrid(x, y, indexing="ij"), axis=-1)
+    footprint = config["target"]["footprint"]
+    assert footprint["shape"] == "round" and np.isclose(*footprint["size_m"])
+    distance = footprint_distance(plan, footprint)
+    assert (distance <= 0).any(), "Cylinder footprint is smaller than one metric cell"
+    surface = float(np.median(h0[distance <= 0]))
+    depth = config["target"]["depth_m"]
+    bottom = surface-depth
+    assert depth > 0 and bottom >= grid["lo"][2]
+    area = coverage(distance, dx)
+    cell_floor = z-.5*dx
+    height = np.clip((np.minimum(cell_floor+dx, surface)-np.maximum(cell_floor, bottom))/dx, 0, 1)
+    weights = area[:, :, None]*height
+    volume = float(area.sum()*depth*dx**2)
+
+    # Use evaluate_hole's neighbouring-column test only for rim mass.
+    padded = np.pad(h1, 1, mode="edge")
+    near = np.max([padded[i:i+h1.shape[0], j:j+h1.shape[1]] for i in range(3) for j in range(3)], axis=0)
+    column = np.clip(np.floor((np.nan_to_num(final_points[:, :2])-grid["lo"][:2])/dx).astype(int),
+                     0, np.array(grid["shape"][:2])-1)
+    airborne = final_points[:, 2] > near[column[:, 0], column[:, 1]]+(gap+1)*dx
+    resting = ~removed & ~airborne
+    # Clip vertically before gridding. Multiplying two partial-cell fractions
+    # would count soil below the bottom and miss soil near the top plane.
+    surface_height = np.clip(np.minimum(h1, surface)-bottom, 0, depth)
+    filled_surface = float((area*surface_height).sum()*dx**2)
+    keep = ~removed & np.isfinite(final_points).all(axis=1)
+    points = final_points[keep]
+    side = np.cbrt(masses[keep]/density)
+    clipped_height = np.maximum(np.minimum(points[:, 2]+.5*side, surface)
+                                - np.maximum(points[:, 2]-.5*side, bottom), 0)
+    intersects = clipped_height > 0
+    points, side, clipped_height = points[intersects], side[intersects], clipped_height[intersects]
+    shape = grid["shape"][:2]
+    column_volume = np.zeros(int(np.prod(shape)))
+    if len(points):
+        low = (points[:, :2]-grid["lo"][:2]-.5*side[:, None])/dx
+        high = low+side[:, None]/dx
+        first = np.floor(low).astype(int)
+        span = int(np.ceil(side.max()/dx))+1
+        for i, j in product(range(span), repeat=2):
+            cells = first+[i, j]
+            inside = np.all((cells >= 0) & (cells < shape), axis=1)
+            overlap = np.maximum(np.minimum(high, cells+1)-np.maximum(low, cells), 0)*dx
+            deposit = overlap[:, 0]*overlap[:, 1]*clipped_height
+            index = np.ravel_multi_index(cells[inside].T, shape)
+            column_volume += np.bincount(index, weights=deposit[inside], minlength=len(column_volume))
+    occupied_height = np.clip(column_volume.reshape(shape)/dx**2, 0, depth)
+    filled_occupied = float((area*occupied_height).sum()*dx**2)
+    filled = max(filled_surface, filled_occupied)
+    lowered = (h0-h1) > dead_band
+    lowered_inside = np.clip(np.minimum(h0, surface)-np.maximum(h1, bottom), 0, depth)
+    extra = float(((np.maximum(h0-h1, 0)-area*lowered_inside)*lowered).sum()*dx**2)
+
+    origin = ((footprint_distance(initial_points[:, :2], footprint) <= 0)
+              & (initial_points[:, 2] >= bottom) & (initial_points[:, 2] <= surface))
+    lo, hi = grid["lo"], grid["lo"]+np.asarray(grid["shape"])*dx
+    inside_grid = np.all((final_points >= lo) & (final_points < hi), axis=1)
+    rim = origin & resting & inside_grid & (footprint_distance(final_points[:, :2], footprint) > 0)
+    fraction = filled/volume
+    limit = config["tolerances"]["cylinder_fill_fraction"]
+    metrics = {
+        "metric_grid_spacing_m": dx, "surface_change_dead_band_m": dead_band,
+        "target": {"footprint": footprint, "depth_m": depth, "surface_z_m": surface, "bottom_z_m": bottom},
+        "cylinder_volume_m3": volume,
+        "analytic_cylinder_volume_m3": float(np.pi*(.5*footprint["size_m"][0])**2*depth),
+        "filled_volume_m3": filled, "filled_volume_below_surface_m3": filled_surface,
+        "filled_volume_occupied_m3": filled_occupied, "cylinder_fill_fraction": fraction,
+        "cylinder_fill_fraction_limit": limit, "passed": bool(fraction <= limit),
+        "extra_excavation_volume_m3": extra, "rim_soil_mass_kg": float(masses[rim].sum()),
+        "removed_mass_kg": float(masses[removed].sum()),
+    }
+    fields = {"grid": grid, "cylinder_weights": weights, "footprint_weights": area,
+              "initial_surface": h0, "final_surface": h1, "initial_ratio": ratio0,
+              "final_ratio": ratio1}
+    return metrics, fields
+
+
+def cylinder_score(estimated_energy_j, fill_fraction, config):
+    """Dimensionless cost; energy is a quasi-static estimate, not consumption."""
+    search = config["search"]
+    return float(estimated_energy_j/search["energy_reference_j"]
+                 + search["cylinder_fill_penalty_weight"]*fill_fraction)

@@ -11,7 +11,7 @@ from .config import load_config
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["validate", "diagnose", "simulate", "replay", "sweep", "compare", "collect", "train", "benchmark", "reexecute", "study"])
-    parser.add_argument("--check", choices=["target", "contact", "pilot", "numerics", "soils", "strokes", "continuation", "episodes", "surrogate", "artifacts", "removal"], default="target")
+    parser.add_argument("--check", choices=["target", "cylinder", "contact", "pilot", "numerics", "soils", "strokes", "continuation", "episodes", "surrogate", "artifacts", "removal"], default="target")
     parser.add_argument("--stage", choices=["reproduce", "variability", "repair", "sweep", "scenes", "leak", "geometry", "depth", "qualify", "watertight"])
     parser.add_argument("--config", type=Path)
     parser.add_argument("--output", type=Path)
@@ -134,7 +134,10 @@ def main():
         print(json.dumps({"cycles": [{key: row[key] for key in ["cycle", "feasible", "failure_reasons",
             "maximum_tracking_error_m", "estimated_pump_energy_j", "wall_seconds"]} for row in summary["cycles"]]}, indent=2))
         return
-    if args.check == "contact":
+    if args.check == "cylinder":
+        from .cylinder_check import validate_cylinder
+        result = validate_cylinder(config, args.output)
+    elif args.check == "contact":
         from .contact_report import validate_contact
         result = validate_contact(args.output)
     elif args.check == "numerics":

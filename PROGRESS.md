@@ -2797,3 +2797,110 @@ Open limits of the whole study, unchanged by this batch:
   so the first study's final settle did not hold the machine at the park pose. In an air run the
   bucket's lowest corner stayed at 0.53 m, above the 0.26 m bed. The code is unchanged. Details are in
   the draft specification's concerns.
+
+### Review of the cycle without dumping, 2026-12-13
+
+- A fresh Claude reviewer read the removal code of commit `59bb67a` and found no blockers. It checked the
+  flag mechanism against the Newton 1.8.0 source and with a CPU probe: with only `model.particle_flags`
+  cleared, removed particles fell 0.20 m, so the solver reads its own two copies, as the code assumes.
+- The GPU test `test_removal_check_gpu_run_passes_at_8_particles_per_cell` had never run. It passed on
+  Narval (job 12291291, one A100, 1 passed in 108 s).
+- Carried into later batches of `TASKS/newton_earth_hole_v2.md`: `Episode.remove_particles` counts a
+  particle twice if it is passed twice, the bed check has no absolute cap, and `branching.py` does not
+  carry the particle flags.
+
+### Cylinder-fit rule on synthetic soil, 2026-12-13
+
+Reviews: three rounds by fresh Claude reviewers. Round 1 found the cell-fraction error and the
+grid-aligned check described below. Round 2 found that loose soil over a deep floor was dropped as
+airborne. Round 3 found no blockers. Its open suggestions go to the bevelled lip batch: the rim soil
+figure still leaves out resting soil that the airborne test flags (0.01 to 0.21 kg on the first study's
+states), and the unused `cylinder_weights` field should go.
+
+
+`metrics.cylinder_fill` measures the soil left in a cylinder from the settled initial surface,
+using the larger of supported-surface and particle volumes on the 20 mm grid. The particle
+reading counts every particle not marked removed, including sparse loose soil above a deep
+floor. The surface reading is bounded by the cylinder's bottom and original surface. Particle
+cubes are clipped to the same vertical interval before their volumes are spread over columns,
+capped at the cylinder depth. The resting-soil filter applies only to rim mass.
+Partial edge columns keep their fractional footprint area. Only a fill share above 2 % fails.
+Extra lowered volume, soil from the cylinder left on the rim, and removed mass are reported
+without limits. Extra lowered volume uses the same vertical intersection to exclude digging
+inside the cylinder. `metrics.cylinder_score` adds estimated energy divided by a 5,000 J reference
+to the fill share times a provisional weight of 1. The energy is a quasi-static estimate,
+not measured consumption. Energy per kg removed is computed where energy is known, in the
+batch that runs episodes. `configs/earth_hole_v2/target.json` defines a cylinder 0.3 m across
+and 0.10 m deep, so wider and deeper digging can pass without a disposal limit.
+
+The review reproduced a vertical overlap error in the original cell weighting. With 13.33 mm
+particles and a flat floor flush below the cylinder, an empty 0.10 m hole read 3.9603 % filled;
+it now reads zero to floating-point precision. An undug bed with its surface at 0.25456 m read
+96.0397 % and now reads 100 %. A floor 6.66665 mm above the bottom of a 0.10 m cylinder read
+8.8889 % and now reads the hand value, 6.66665 %. The old clearance recipe also failed at the
+pilot's exact particle spacing: at 0.118 m depth it read 3.6755 % for zero true fill. After the
+vertical repair it reads 0.4153 %. These false failures came from mixing soil and cylinder
+fractions within a vertical cell, including when the cut had clearance.
+
+The CPU command `validate --check cylinder` passed all ten checks and regenerated
+`results/earth_hole_v2/cylinder_check/cylinder_check.json`. It uses the pilot's 0.0133333 m
+particle spacing, 10 % jitter and seed 2. Rounding the synthetic bed to 20 particle layers
+puts its nominal top at 0.266666 m; the measured surface is 0.266306 to 0.266321 m across the
+centres, away from a metric cell boundary. For each base depth, five diagonal centre shifts
+and five additional depths span 0 to 20 mm in 5 mm steps. The 0.25 m base has only four depth
+offsets because the five cases at 0.27 m would extend below the bed floor. There are 120 valid
+offset combinations and five recorded skips.
+
+The table gives measured fill in percent for geometrically empty cylinders. The clear recipe
+deletes centres within one particle spacing beyond the radius and half a spacing below the
+bottom. The two wall cases remove every cube touching the stated radius or clearance and
+clear the bottom by 40 mm, or to the bed floor. Their remaining fill readings show the round
+edge error. Wall clearance is measured from the cube extent, not its centre.
+
+| Base depth (m) | Tested depth range (m) | Clear recipe (%) | Wall at radius (%) | Wall with 6.67 mm clearance (%) |
+| --- | --- | --- | --- | --- |
+| 0.05 | 0.050 to 0.070 | 0.223 to 0.469 | 0.780 to 1.440 | 0.099 to 0.256 |
+| 0.10 | 0.100 to 0.120 | 0.224 to 0.458 | 0.772 to 1.452 | 0.093 to 0.247 |
+| 0.15 | 0.150 to 0.170 | 0.233 to 0.445 | 0.747 to 1.455 | 0.089 to 0.243 |
+| 0.20 | 0.200 to 0.220 | 0.230 to 0.443 | 0.750 to 1.457 | 0.088 to 0.239 |
+| 0.25 | 0.250 to 0.265 | 0.226 to 0.443 | 0.751 to 1.451 | 0.083 to 0.237 |
+
+All empty cases pass the 2 % rule. The worst wall reading uses about 73 % of that allowance.
+For an empty cylinder the round-edge error is one-sided: it only raises the reading. On 70 cylinders
+cut from the first study's settled states it was negative in 4, by at most 0.14 points. For a vertical wall at the
+radius it adds 0.75 to 1.46 percentage points in this sweep, so a hole with a true fill of
+1.5 to 1.9 % can fail the 2 % rule. The table is unchanged by the loose-soil repair below.
+Cuts by centre without bottom clearance remain separate diagnostics: they can leave real
+soil in the cylinder, so their readings are not a measurement floor. This synthetic sweep
+does not establish the floor for every simulated terrain or particle arrangement.
+
+A wider, deeper cone read 0 % filled and 0.026192 m3 of extra lowered volume. The short-hole
+cut read 20.6366 % against a hand value of 20.3605 %, calculated from the retained lattice
+layer's top. Its test uses 0.005 absolute fill tolerance, or 0.5 percentage points, instead
+of the old 0.04. Sparse soil returned within 40 mm above the bottom read 11.8770 % filled.
+The added loose-soil scene cuts 90 mm below the bottom and keeps a random 25 % of a slab's
+particles away from the round edge. It reads 5.7217 % against a clipped-cube hand value of
+5.3241 %, within the same 0.5 percentage point tolerance.
+Moving 20 known particles to the rim measured 0.0758513 kg of rim soil. Parking an excluded
+particle 10 m higher changed no metric. The cylinder and existing target tests passed
+together: 31 passed. No simulation ran. The first study's metric and simulation paths are
+unchanged. The new bed, bucket lip, planner integration, differentiable score and numerical
+pilot are not done here.
+
+Review round 2 reproduced loose soil disappearing when its supported floor was more than
+60 mm below the particles. With 25 % of a slab retained at random and the cut 90 mm below
+the cylinder bottom, the reading was 4.3097 % against a grid-free cube sum of 9.1920 %.
+Counting every particle not marked removed raises it to 9.5747 %. A separate test keeps
+the same loose particles while lowering the cut from 6.7 to 60 and 90 mm below the bottom;
+the reading stays at 9.5747 %. Tests also reject removing either the particle top clip or
+the surface depth clip: soil above the original surface, beside and overhanging the cylinder,
+must not change its fill. The unused third occupancy calculation and its returned
+`resting_ratio` field were removed.
+
+On seven saved settled states from the first study, read without modification, the original
+reading was below the cube sum by 0.1919 to 12.4366 percentage points across 70 cylinders
+and gave six false passes. After the repair, code minus cube sum ranges from -0.4601 to
++0.3245 points, with no false passes against that reference. For a 0.3 m diameter and
+0.05 m depth, `pilot/heuristic_second` changes from 10.5116 to 20.5087 % against 20.5711 %;
+`pilot/heuristic_fourth` changes from 4.8081 to 8.7582 % against 8.5366 %;
+`mpc/pilot_42/cem_mpc` changes from 10.0419 to 11.7920 % against 11.4676 %.

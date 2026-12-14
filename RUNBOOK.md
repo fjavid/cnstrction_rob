@@ -414,6 +414,37 @@ sbatch --account=<allocation> scripts/narval/removal_check.sbatch   # Narval: CP
 The command exits 0 only if every check passes. The checks and their limits
 are in `src/newton_demo/earth_hole/removal.py`.
 
+### Check of the cylinder-fit rule on a CPU
+
+Use a Python 3.12 environment with the repository dependencies. This command
+moves synthetic particles by hand and runs no simulation. It writes
+`results/earth_hole_v2/cylinder_check/cylinder_check.json`, including the fill
+share across centre and bottom offsets for base depths of 0.05, 0.10, 0.15,
+0.20 and 0.25 m. It uses the pilot's 13.33 mm particles on an off-grid surface.
+The report separates round-edge error at zero and 6.67 mm wall clearance,
+and includes a wider and deeper cone, a short hole, loose soil with a shallow
+cut and a cut 90 mm below the cylinder bottom, removed soil and a known rim mass.
+
+```bash
+PYTHONPATH=src python -m newton_demo.earth_hole.cli validate --check cylinder \
+  --config configs/earth_hole_v2/target.json --output results/earth_hole_v2/cylinder_check
+```
+
+The command exits 0 when all ten checks pass. Each base depth has 25 centre
+and bottom offset combinations, except 0.25 m, where five offsets extend
+below the bed floor and are recorded as skipped. The report records the
+particle clearances used to construct empty cylinders. It separately records
+cuts made by particle centre, which can leave real soil across the bottom
+and do not measure the numerical floor. The particle reading counts every
+particle not marked removed, including sparse soil above a deep floor. Cubes
+are clipped to the cylinder's vertical interval before their volumes are spread
+over metric columns. The resting-soil filter applies only to rim mass.
+For an empty cylinder the round-edge error only raises the reading: a vertical wall at the radius
+reads 0.75 to 1.46 % for zero true fill in this sweep, so a true fill of 1.5 to
+1.9 % can fail the 2 % rule.
+The score's energy reference is 5,000 J of quasi-static estimated energy. Its
+fill penalty weight is provisional and is not connected to a planner yet.
+
 ## Articulated GPU throughput study
 
 See `earth_throughput_report.md` for the complete protocol, timing scope and
