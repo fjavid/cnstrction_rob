@@ -268,9 +268,9 @@ def cylinder_fill(initial_points, final_points, masses, config, removed=None):
     """Return (JSON-ready metrics, grid fields) for the second study's cylinder.
 
     Every particle not marked removed contributes its cube's overlap with the
-    cylinder, including loose soil above a deep supported floor. Rim mass uses
-    evaluate_hole's resting-soil convention. Initial positions of all particles
-    still define the undug surface.
+    cylinder, including loose soil above a deep supported floor. Rim mass counts
+    every unremoved particle from the cylinder ending in the metric grid outside
+    its footprint. Initial positions of all particles define the undug surface.
     Only cylinder_fill_fraction decides passed; wider/deeper digging and rim
     soil are reported without limits. No spoil zone or allowed envelope is used.
     """
@@ -291,7 +291,7 @@ def cylinder_fill(initial_points, final_points, masses, config, removed=None):
     h0, _ = supported_surface(np.clip(ratio0, 0, 1), grid, threshold, gap)
     h1, _ = supported_surface(np.clip(ratio1, 0, 1), grid, threshold, gap)
 
-    x, y, z = [grid["lo"][axis]+(np.arange(grid["shape"][axis])+.5)*dx for axis in range(3)]
+    x, y = [grid["lo"][axis]+(np.arange(grid["shape"][axis])+.5)*dx for axis in range(2)]
     plan = np.stack(np.meshgrid(x, y, indexing="ij"), axis=-1)
     footprint = config["target"]["footprint"]
     assert footprint["shape"] == "round" and np.isclose(*footprint["size_m"])
@@ -302,18 +302,8 @@ def cylinder_fill(initial_points, final_points, masses, config, removed=None):
     bottom = surface-depth
     assert depth > 0 and bottom >= grid["lo"][2]
     area = coverage(distance, dx)
-    cell_floor = z-.5*dx
-    height = np.clip((np.minimum(cell_floor+dx, surface)-np.maximum(cell_floor, bottom))/dx, 0, 1)
-    weights = area[:, :, None]*height
     volume = float(area.sum()*depth*dx**2)
 
-    # Use evaluate_hole's neighbouring-column test only for rim mass.
-    padded = np.pad(h1, 1, mode="edge")
-    near = np.max([padded[i:i+h1.shape[0], j:j+h1.shape[1]] for i in range(3) for j in range(3)], axis=0)
-    column = np.clip(np.floor((np.nan_to_num(final_points[:, :2])-grid["lo"][:2])/dx).astype(int),
-                     0, np.array(grid["shape"][:2])-1)
-    airborne = final_points[:, 2] > near[column[:, 0], column[:, 1]]+(gap+1)*dx
-    resting = ~removed & ~airborne
     # Clip vertically before gridding. Multiplying two partial-cell fractions
     # would count soil below the bottom and miss soil near the top plane.
     surface_height = np.clip(np.minimum(h1, surface)-bottom, 0, depth)
@@ -350,7 +340,7 @@ def cylinder_fill(initial_points, final_points, masses, config, removed=None):
               & (initial_points[:, 2] >= bottom) & (initial_points[:, 2] <= surface))
     lo, hi = grid["lo"], grid["lo"]+np.asarray(grid["shape"])*dx
     inside_grid = np.all((final_points >= lo) & (final_points < hi), axis=1)
-    rim = origin & resting & inside_grid & (footprint_distance(final_points[:, :2], footprint) > 0)
+    rim = origin & ~removed & inside_grid & (footprint_distance(final_points[:, :2], footprint) > 0)
     fraction = filled/volume
     limit = config["tolerances"]["cylinder_fill_fraction"]
     metrics = {
@@ -364,7 +354,7 @@ def cylinder_fill(initial_points, final_points, masses, config, removed=None):
         "extra_excavation_volume_m3": extra, "rim_soil_mass_kg": float(masses[rim].sum()),
         "removed_mass_kg": float(masses[removed].sum()),
     }
-    fields = {"grid": grid, "cylinder_weights": weights, "footprint_weights": area,
+    fields = {"grid": grid, "footprint_weights": area,
               "initial_surface": h0, "final_surface": h1, "initial_ratio": ratio0,
               "final_ratio": ratio1}
     return metrics, fields

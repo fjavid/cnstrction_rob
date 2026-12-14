@@ -6,7 +6,7 @@ import warp as wp
 from newton.solvers import SolverImplicitMPM, SolverMuJoCo
 
 from newton_demo.earth_articulated.scene import bucket_boxes
-from .machine import JOINTS, mass_properties
+from .machine import JOINTS, bevel_lip_vertices, mass_properties
 
 BODIES = 4
 
@@ -59,7 +59,21 @@ def union_mesh(boxes):
     return np.array(vertices), np.array(triangles)
 
 
-def collider_model(body_boxes, static_boxes, friction, worlds, device):
+def bevel_bucket_mesh(vertices, config):
+    """Apply the lip bevel after the box union, accounting for the bucket body origin."""
+    if config["excavator"].get("lip_bevel") is None:
+        return vertices
+    length, _, height = config["excavator"]["bucket_size_m"]
+    offset = np.array([length, 0., height])
+    bevelled = bevel_lip_vertices(vertices+offset, config)-offset
+    # Preserve every other vertex exactly, including its original rounding.
+    moved = np.isclose(vertices[:, 0]+length, -config["excavator"]["wall_thickness_m"]/2, rtol=0, atol=1e-9)
+    result = vertices.copy()
+    result[moved] = bevelled[moved]
+    return result
+
+
+def collider_model(body_boxes, static_boxes, friction, worlds, device, bucket_config=None):
     """Collider surfaces for the MPM solver: one watertight mesh per body and one for the statics.
 
     `body_boxes` lists, per body of one world, the (center, half_size) boxes in the body frame;
@@ -69,8 +83,10 @@ def collider_model(body_boxes, static_boxes, friction, worlds, device):
     """
     shape = newton.ModelBuilder.ShapeConfig(density=0, mu=friction)
     template = newton.ModelBuilder(gravity=(0, 0, -9.81))
-    for boxes in body_boxes:
+    for body, boxes in enumerate(body_boxes):
         vertices, triangles = union_mesh(boxes)
+        if bucket_config is not None and body == BODIES-1:
+            vertices = bevel_bucket_mesh(vertices, bucket_config)
         template.add_shape_mesh(template.add_body(is_kinematic=True), mesh=newton.Mesh(vertices, triangles.ravel()), cfg=shape)
     vertices, triangles = union_mesh(static_boxes)
     template.add_shape_mesh(-1, mesh=newton.Mesh(vertices, triangles.ravel()), cfg=shape)
@@ -227,7 +243,7 @@ def make_soil(config, rigid_model, rigid_solver, initial_state, statics, device)
     axis_x, axis_y = arm["swing_axis_xy_m"]
     chassis = ([axis_x-.1, axis_y, arm["chassis_size_m"][2]/2], np.asarray(arm["chassis_size_m"])/2)
     colliders = collider_model(machine_boxes(config), [chassis, *statics], soil["collider_friction"],
-                               sim["world_count"], device)
+                               sim["world_count"], device, bucket_config=config)
     solver.setup_collider(model=colliders, body_q=initial_state.body_q, body_com=rigid_model.body_com,
                           body_mass=effective_mass, body_inv_inertia=inverse_inertia)
     state = model.state()

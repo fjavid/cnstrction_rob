@@ -120,6 +120,7 @@ def test_loose_soil_counts_above_supported_surface(scenes):
     assert metrics["filled_volume_m3"] == metrics["filled_volume_occupied_m3"]
     assert metrics["filled_volume_m3"] > .8*case["returned_soil_mass_kg"]/config["site"]["bulk_density_kg_m3"]
     assert not metrics["passed"]
+    assert metrics["rim_soil_mass_kg"] == 0
 
 
 def cube_sum_fill(points, masses, target, density):
@@ -197,7 +198,7 @@ def test_removed_particle_parking_changes_nothing(scenes):
         np.testing.assert_array_equal(results[0][1][key], results[1][1][key])
 
 
-def test_rim_soil_tracks_origin_and_excludes_removed_and_flying(scenes):
+def test_rim_soil_tracks_origin_and_counts_all_unremoved_soil_in_grid(scenes):
     config, initial, masses, cases = scenes
     case = cases["rim_soil"]
     metrics, _ = cylinder_fill(initial, case["final"], masses, config, case["removed"])
@@ -210,6 +211,19 @@ def test_rim_soil_tracks_origin_and_excludes_removed_and_flying(scenes):
     flying = case["final"].copy()
     flying[moved, 2] += .3
     metrics, _ = cylinder_fill(initial, flying, masses, config, case["removed"])
+    assert metrics["rim_soil_mass_kg"] == pytest.approx(case["expected_rim_soil_mass_kg"])
+    flying[moved, 2] += 10
+    metrics, _ = cylinder_fill(initial, flying, masses, config, case["removed"])
+    assert metrics["rim_soil_mass_kg"] == 0
+
+
+def test_soil_from_below_cylinder_bottom_does_not_count_as_rim(scenes):
+    config, initial, masses, cases = scenes
+    case = cases["below_bottom_to_rim"]
+    metrics, _ = cylinder_fill(initial, case["final"], masses, config, case["removed"])
+    moved = np.any(case["final"] != initial, axis=1) & ~case["removed"]
+    assert moved.sum() == 20
+    assert (initial[moved, 2] < metrics["target"]["bottom_z_m"]).all()
     assert metrics["rim_soil_mass_kg"] == 0
 
 

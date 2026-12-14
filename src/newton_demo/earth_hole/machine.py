@@ -138,10 +138,33 @@ def swing_inertia(q, config, payload_kg=0.):
     return float(total)
 
 
+def bevel_lip_vertices(vertices, config):
+    """Move only the bottom plate's front face, in lip coordinates; keep topology."""
+    bevel = config["excavator"].get("lip_bevel")
+    if bevel is None:
+        return vertices
+    thick = config["excavator"]["wall_thickness_m"]
+    length, edge = bevel["length_m"], bevel["edge_height_m"]
+    assert length >= 0 and 0 < edge <= thick
+    vertices = np.asarray(vertices, dtype=float).copy()
+    front = np.isclose(vertices[:, 0], -thick/2, rtol=0, atol=1e-9)
+    top = front & np.isclose(vertices[:, 2], 0., rtol=0, atol=1e-9)
+    bottom = front & np.isclose(vertices[:, 2], -thick, rtol=0, atol=1e-9)
+    vertices[top | bottom, 0] -= length
+    vertices[top, 2] = -thick+edge
+    return vertices
+
+
 def bucket_corners(config):
     """Outer corners of the bucket in the frame of its lip (the preserved lip coordinates)."""
-    return np.array([np.asarray(center)+np.asarray(half)*signs for center, half in bucket_boxes(config)
+    corners = np.array([np.asarray(center)+np.asarray(half)*signs for center, half in bucket_boxes(config)
                      for signs in np.stack(np.meshgrid(*[[-1, 1]]*3), -1).reshape(-1, 3)])
+    # An internal chamfer keeps the blunt clearance envelope exactly. Only an
+    # extension changes the outline used by the reference/floor checks.
+    bevel = config["excavator"].get("lip_bevel")
+    if bevel is not None and bevel["length_m"] == 0:
+        return corners
+    return bevel_lip_vertices(corners, config)
 
 
 def bucket_world_corners(pose, config):

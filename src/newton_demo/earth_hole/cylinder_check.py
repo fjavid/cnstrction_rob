@@ -87,6 +87,15 @@ def cylinder_scenarios(config):
     rim["removed"][moved] = False
     rim["expected_rim_soil_mass_kg"] = float(masses[moved].sum())
     cases.append(rim)
+
+    below = deepcopy(clear)
+    below["name"] = "below_bottom_to_rim"
+    moved = np.flatnonzero((footprint_distance(initial[:, :2], target["footprint"]) < 0)
+                           & (initial[:, 2] < target["bottom_z_m"]))[:20]
+    below["final"][moved] = pile_positions(centre, len(moved), PARTICLE_SPACING_M, target["surface_z_m"])
+    below["removed"][moved] = False
+    below["expected_rim_soil_mass_kg"] = 0.
+    cases.append(below)
     return initial, masses, cases
 
 
@@ -168,6 +177,8 @@ def validate_cylinder(config, output):
         "removed_particle_parking_ignored": all(clear[key] == by_name["one_removed_particle_unparked"][key]
                                                 for key in clear if key not in ("name",)),
         "known_rim_mass": bool(np.isclose(rim["rim_soil_mass_kg"], rim["expected_rim_soil_mass_kg"])),
+        "loose_soil_inside_hole_is_not_rim": loose["rim_soil_mass_kg"] == 0,
+        "soil_from_below_bottom_is_not_rim": by_name["below_bottom_to_rim"]["rim_soil_mass_kg"] == 0,
         "score_grows_with_fill_and_energy": cylinder_score(5000., .2, config) > score and cylinder_score(10000., .1, config) > score,
     }
     source = {name: hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()

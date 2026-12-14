@@ -2813,9 +2813,9 @@ Open limits of the whole study, unchanged by this batch:
 
 Reviews: three rounds by fresh Claude reviewers. Round 1 found the cell-fraction error and the
 grid-aligned check described below. Round 2 found that loose soil over a deep floor was dropped as
-airborne. Round 3 found no blockers. Its open suggestions go to the bevelled lip batch: the rim soil
-figure still leaves out resting soil that the airborne test flags (0.01 to 0.21 kg on the first study's
-states), and the unused `cylinder_weights` field should go.
+airborne. Round 3 found no blockers. Its two suggestions were handled with the bevelled lip pilot:
+rim soil now includes the particles that the airborne test dropped (0.01 to 0.21 kg on the first
+study's states), and the unused `cylinder_weights` field is removed.
 
 
 `metrics.cylinder_fill` measures the soil left in a cylinder from the settled initial surface,
@@ -2823,7 +2823,8 @@ using the larger of supported-surface and particle volumes on the 20 mm grid. Th
 reading counts every particle not marked removed, including sparse loose soil above a deep
 floor. The surface reading is bounded by the cylinder's bottom and original surface. Particle
 cubes are clipped to the same vertical interval before their volumes are spread over columns,
-capped at the cylinder depth. The resting-soil filter applies only to rim mass.
+capped at the cylinder depth. Rim mass now counts every unremoved particle from inside the
+cylinder ending in the metric grid outside its footprint, without an airborne filter.
 Partial edge columns keep their fractional footprint area. Only a fill share above 2 % fails.
 Extra lowered volume, soil from the cylinder left on the rim, and removed mass are reported
 without limits. Extra lowered volume uses the same vertical intersection to exclude digging
@@ -2904,3 +2905,217 @@ and gave six false passes. After the repair, code minus cube sum ranges from -0.
 0.05 m depth, `pilot/heuristic_second` changes from 10.5116 to 20.5087 % against 20.5711 %;
 `pilot/heuristic_fourth` changes from 4.8081 to 8.7582 % against 8.5366 %;
 `mpc/pilot_42/cem_mpc` changes from 10.0419 to 11.7920 % against 11.4676 %.
+
+### Bevelled lip and matched single strokes, 2026-12-13
+
+The optional `excavator.lip_bevel` now accepts a zero extension. It moves the
+same front-face vertices of the MPM collider as the 50 mm wedge. With zero
+extension only the four top vertices move, leaving a 5 mm front edge inside
+the blunt outline. `machine.bucket_corners` keeps the blunt clearance envelope
+exactly for this chamfer. With the key absent the original mesh and outline
+are unchanged. The rigid boxes, mass, controller and reference paths stay the
+same for all three lips.
+
+All meshes have 52 vertices, 100 triangles and 150 edges. Every edge is shared
+by two oppositely directed triangle edges and every triangle has nonzero area.
+The blunt volume is 0.0062775 m3. The chamfer volume is 0.0062400 m3, a change
+of -0.0000375 m3. The extended wedge volume is 0.0064650 m3, a change of
++0.0001875 m3. Both changes match the analytic trapezoid volume. The chamfer
+outline array equals the blunt array exactly. The chamfer is smaller than the
+40 mm grid and may show no effect.
+
+`lip_pilot` runs blunt, chamfer and wedge in that order, with the same seed and
+references. The eight worlds cover swings 0.0 and 0.3 rad at lip depths 75,
+30, 45 and 60 mm. World 0 is the 75 mm stroke at zero swing so the snapshot
+gate covers a deep stroke. The rim cylinder is now 0.20 m deep, because the
+old 0.10 m window missed soil lifted from below it. At the nominal 0.2546 m
+surface its bottom is 0.0546 m, above the metric grid floor and below every
+reference outline. Tests cover every stroke and lip. The existing cylinder
+floor assertion remains. This repair does not change `metrics.cylinder_fill`.
+Each lip saves all worlds' settled beds once in `settled_bed.npz` so another
+window can be measured later. Worlds do not settle to identical beds. Each
+completed lip also writes its rows immediately to `lip_pilot_<lip>.json`. The
+JSON field `rim_window_fill_fraction` and the printed table identify fill as
+that of the 0.20 m rim window, not the study's 0.10 m pass cylinder.
+
+Replay previously asserted because its inherited 0.02 m overdepth put the
+allowed bottom at 0.0346 m, below the inherited 0.05 m clearance. The pilot now
+sets overdepth to 0 and floor clearance to 0.02 m. Only `target.make_target`
+reads these keys, so the pilot physics and rim metrics are unchanged. Replay
+draws the 0.20 m bottom, inherited allowed top and inherited spoil outlines,
+alongside rigid boxes, saved particles and lip paths. It does not draw the
+bevelled collider or the study's pass cylinder.
+
+The table below comes from reference paths at that nominal surface, without
+simulation. Both swing angles give the same values. End radius is the lowest
+outline point projected into the stroke's arm plane at the cut deadline.
+Each pilot row also records these quantities using its own settled surface.
+
+| Lip depth (mm) | Blunt reach (mm) | Chamfer reach (mm) | Wedge reach (mm) | Blunt/chamfer end radius (m) | Wedge end radius (m) |
+| --- | --- | --- | --- | --- | --- |
+| 30 | 60.18 | 60.18 | 85.11 | 0.79901 | 0.74910 |
+| 45 | 75.92 | 75.92 | 101.17 | 0.79901 | 0.74910 |
+| 60 | 91.05 | 91.05 | 116.67 | 0.79901 | 0.74910 |
+| 75 | 105.68 | 105.68 | 131.52 | 0.79901 | 0.74910 |
+
+The wedge makes a bigger cut, about 25 mm deeper and 50 mm longer in these
+references. Its adoption is left to the user. `wedge_meets_ratios` reports the
+two mass ratios, and the crossing gate and feasibility checks are separate.
+`wedge_needs_user_decision` is always true. `adopt_bevel` now means the chamfer
+only. It requires at least 30 % less mean rim soil and less than 10 % mean
+bucket-load loss against blunt, every blunt and chamfer stroke feasible and
+valid, and the sampled solid-crossing gate. `adopted_lip` is `chamfer` or `blunt`.
+CPU and partial tables cannot adopt the chamfer. A full, feasible, valid GPU
+table for all three lips exits 0 regardless of the adoption decisions.
+Rim / (rim + bucket load) is reported per stroke and averaged per lip.
+
+For both bevel variants, the saved world-0 snapshots give mass inside the
+solid, deepest particle-centre penetration in mm, gated crossing mass and
+tip-pass mass. The tested region is the solid from the tip to x = 0 in lip
+coordinates, between the underside and sloped top across the full plate width.
+For the chamfer it is the plate's remaining front region. Depth uses the
+nearest sloped top, underside, tip or side face. The x = 0 plane is only a
+sampling boundary, not a free face.
+
+A side change is sampled above the sloped top and then below the underside,
+or the reverse, with only in-solid samples between. It is gated if both side
+samples are at least 6.25 mm behind the tip face and at least 6.25 mm inside
+both side faces. The side condition is `|y| <= width/2 + thick - 0.00625`.
+It also gates if an intervening sample is more than 6.25 mm inside the solid.
+One quarter-wall reference sets all three margins. Other side changes are
+tip passes. Each category counts unique particles; separate events can put a
+particle in both categories. State continues across the dig and rests.
+Removed particles are excluded. A 65 ms sample can miss a fast crossing.
+Snapshot positions are quantized to 0.1 mm. This does not qualify continuous
+passage or other worlds.
+
+The final chamfer check subtracts the blunt run's gated mass in the chamfer
+region from the chamfer's gated mass. That excess must be at most 1 % of the
+chamfer run's world-0 peak cavity mass over the dig and rests. A negative
+excess passes. A missing mass fails. The control comes from the same pilot,
+under `runs.blunt.bevel_region_controls.chamfer`. The wedge gate uses its
+absolute mass and its own peak cavity mass. Its region is open space on the
+blunt bucket, so the blunt wedge reading is not a baseline.
+`wedge_needs_user_decision` stays true.
+
+`comparisons.<lip>.solid_crossing` records the absolute mass and fraction,
+peak cavity mass and 1 % limit. The chamfer entry also records the blunt
+control's mass and fraction, the excess mass, and the excess divided by the
+chamfer peak. The control fraction uses the blunt peak, which is also saved.
+The per-lip JSON files are written as each run returns. Their solid summaries
+and blunt controls contain absolute readings, tip passes and sample series,
+without pass flags or limits. The excess check belongs to `lip_pilot.json`.
+
+The rule was fixed before any GPU run of this lip pilot. The old 2.5 mm
+interior threshold and tip-only endpoint margin read 0.294 to 1.130 % on the
+qualified blunt lip itself at the pilot resolution: 243,000 particles at
+13.33 mm spacing. The chamfer region is inside that solid. Soil sliding down
+past the front edge during curl reached 2.5 to 6.9 mm inside the outline;
+some endpoints also lay within 6.25 mm of a side face. The coarse CPU runs
+had centres only 1.1 to 2.2 mm deep and did not reveal this problem.
+
+The table applies both rules to the first 8.5 s of cycle 1 in eight saved
+first-study records. Peak cavity mass uses that same interval. The saved
+records were read without changes. Counts match the reviewer's independent
+`real_variants.py`, including its side margin. No new blunt reading exceeds
+0.5 %. The maximum is 0.452 %.
+
+| Record under `results/earth_hole/` | Peak cavity (kg) | Old particles | Old mass (kg) | Old / peak (%) | New particles | New mass (kg) | New / peak (%) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| pilot/heuristic_fourth | 5.97940 | 12 | 0.044373 | 0.742 | 0 | 0.000000 | 0.000 |
+| pilot/heuristic_offaxis | 6.19757 | 18 | 0.066560 | 1.074 | 2 | 0.007396 | 0.119 |
+| study/round_medium/scene_7/heuristic_episode_recorded | 5.87586 | 15 | 0.055467 | 0.944 | 3 | 0.011093 | 0.189 |
+| study/round_medium/scene_7/cem_mpc_recorded | 3.88271 | 6 | 0.022187 | 0.571 | 0 | 0.000000 | 0.000 |
+| study/round_medium/scene_7/surrogate_mpc_recorded | 3.25407 | 8 | 0.029582 | 0.909 | 0 | 0.000000 | 0.000 |
+| mpc/pilot_42/heuristic_episode_recorded | 5.96091 | 15 | 0.055467 | 0.931 | 1 | 0.003698 | 0.062 |
+| mpc/pilot_42/cem_mpc_recorded | 3.76807 | 3 | 0.011093 | 0.294 | 0 | 0.000000 | 0.000 |
+| mpc/pilot_42/surrogate_mpc_recorded | 3.27256 | 10 | 0.036978 | 1.130 | 4 | 0.014791 | 0.452 |
+
+The existing wall-passage and floor-exit monitors still run in every world.
+The pilot reports box-slab penetration but does not enforce the 6.25 mm depth
+gate, measure continuous bevel crossing or repeat the full contact
+qualification matrices. For chamfer rows, `maximum_wall_slab_depth_m` still
+counts the cut-away triangle as wall. Its roughly 8 mm reading is not
+penetration of the chamfer solid. Rest momentum is reported but excluded
+from rest validity as in `removal.py`. The job script records a failing CPU
+test status and still runs the GPU pilot. Its final exit status stays nonzero
+after a test failure. It runs all three lips and gives each
+of the three videos 15 minutes, leaving 45 minutes of its 1 h 30 allocation
+for tests and simulation. GPU timing and videos have not been checked.
+
+Validation on this Mac used the delegated Python 3.12 environment, not the
+repository environment. The final lip tests gave 24 passed and 1 CUDA skip. The
+requested five files gave 58 passed, 3 CUDA skips and the known robot energy
+sum failure. Its difference is 2.50349785e-7 J at relative tolerance 1e-9,
+the same failure already reproduced at `f9baf32`. The earlier repair also ran
+contact and target tests with 15 passed and 2 GPU tests deselected. Shell syntax validation passed.
+The job script passed a local stub check: test exit 7 still ran the pilot and
+all three replay commands, then returned 7. With `lip_bevel` absent, the
+first study's air and pilot configs match HEAD exactly for two-world collider
+meshes, bucket outlines, reference arrays and floor-exit diagnostics.
+No packages were installed and no remote machine was contacted. No GPU
+pilot or video has been made; those remain for Claude after review.
+
+The changed pilot completed one CPU code-path run with `python -O`, device
+`cpu`, 40 mm particles, two worlds and 10 MPM iterations. Both strokes are
+75 mm deep, at swings 0.0 and 0.3 rad. Output is under the delegated scratch
+folder `codex/b2_fix3/cpu_dry_run/`; the log and `verify_fresh.py` are alongside
+it. All six rows match the prior `codex/b2_fix2/cpu_dry_run/` for load, rim mass,
+fill, energy and reference geometry. These are code-path measurements only,
+not GPU experiment results. Energy is a quasi-static estimate, not measured
+consumption.
+
+| Lip | World | Swing (rad) | Load (kg) | Rim soil (kg) | Rim share (%) | 0.20 m rim-window fill (%) | Estimated energy (J) | Feasible | Valid |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| blunt | 0 | 0.0 | 6.9888 | 4.9920 | 41.667 | 72.427 | 2509.75 | yes | yes |
+| blunt | 1 | 0.3 | 7.2107 | 5.4357 | 42.982 | 73.670 | 2546.55 | yes | no |
+| chamfer | 0 | 0.0 | 9.3184 | 1.9968 | 17.647 | 75.849 | 2485.52 | yes | yes |
+| chamfer | 1 | 0.3 | 7.4325 | 3.6608 | 33.000 | 75.986 | 2528.12 | yes | yes |
+| wedge | 0 | 0.0 | 15.6416 | 1.7749 | 10.191 | 69.803 | 2656.70 | yes | yes |
+| wedge | 1 | 0.3 | 16.3072 | 1.8859 | 10.366 | 67.619 | 2707.51 | yes | yes |
+
+Mean rim shares are 42.325 % for blunt, 25.324 % for chamfer and 10.278 % for
+wedge. The coarse blunt world 1 flags 0.11093 kg with `soil_below_floor` during
+the dig and rests. That failure is retained; no limit was changed. All six
+strokes are feasible, and the other five are valid under the existing rules.
+Empty-bucket rest momentum residuals remain excluded from rest validity.
+
+Recomputing the saved CPU cycles with this rule gives the table below. No
+soil simulation was repeated for this table. The 40 mm files are in
+`codex/b2_fix2/cpu_dry_run/`. The 20 mm files are in `review_b2_r2/fine02/`,
+the source referenced by `b2_fix2/verify_crossings.py`. Blunt controls use the
+corresponding blunt run. The wedge excess is not applicable because that
+region is open space on blunt.
+
+| Spacing (mm) | Lip | Peak cavity (kg) | Gated mass (kg) | Blunt region control (kg) | Excess (kg) | Tested / peak (%) | Crossing gate |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 40 | chamfer | 7.654398 | 0.000000 | 0.000000 | 0.000000 | 0.000 | pass |
+| 40 | wedge | 11.758931 | 0.000000 | 7.543467 | not applicable | 0.000 | pass |
+| 20 | chamfer | 6.899243 | 0.000000 | 0.000000 | 0.000000 | 0.000 | pass |
+| 20 | wedge | 9.420886 | 0.000000 | 3.699200 | not applicable | 0.000 | pass |
+
+All four bevel runs pass their crossing gates. These snapshot figures do not
+qualify continuous passage through the thin solid.
+
+The coarse particle mass is 0.11093 kg. The CPU run cannot adopt the chamfer,
+and the wedge remains a user decision. The command exits 1 for the CPU device,
+incomplete tables and the invalid blunt stroke.
+
+Recomputing the new saved arrays reproduces every world's rim soil, load,
+fill, reference reach and end radius. It also reproduces both bevel solid
+summaries and both blunt controls under the new definition. Both bevels and
+the blunt chamfer control read zero gated mass. The blunt wedge control reads
+7.543467 kg and has no gate. The final JSON records zero chamfer excess and
+both crossing gates pass. The overall CPU pilot still exits 1 as expected.
+The all-world settled beds and reference arrays match across lips.
+All twelve new cycle files have source hashes matching the final code, and
+all twelve pass `recording.target_overlays` with asserts on. The three per-lip
+JSON files match their entries in the final report. The per-lip files contain
+absolute readings only. The excess fields are in the final report.
+`b2_fix3/verification.json` and `fresh_cycles.json` record these checks.
+`records_old.json`, `records_new.json` and `reviewer_variants.log` record the
+eight first-study comparisons. `saved_cycles.json` records the earlier CPU
+cycles under the new rule.
+`imageio_ffmpeg` is unavailable, so no MP4 was rendered. The arrays used in
+later comparisons are copied or reduced before the CPU solver can reuse their
+live buffers.

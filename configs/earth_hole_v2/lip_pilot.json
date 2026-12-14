@@ -1,0 +1,13 @@
+{
+  "extends": "../earth_hole/pilot.json",
+  "note": "Matched single strokes with blunt, internal chamfer and extended wedge MPM lips on the first study's bed. Energy is a quasi-static estimate, not measured consumption.",
+  "simulation": {"world_count": 8},
+  "site": {"floor_clearance_m": 0.02},
+  "target": {
+    "note": "Diameter from earth_hole_v2/target.json, rotated under each stroke. The 0.20 m depth includes soil below every reference bucket outline for the rim measurement. Inherited spoil metadata is required by dig.cycle_without_dump's reference builder; no dump or disposal metric is used.",
+    "footprint": {"shape": "round", "size_m": [0.3, 0.3]},
+    "depth_m": 0.20,
+    "overdepth_m": 0
+  },
+  "tolerances": {"cylinder_fill_fraction": 0.02}
+}

@@ -378,6 +378,11 @@ def floor_exits(diagnostics, record, config, world, most=20):
     where = diagnostics["floor_where"][world*per_world:(world+1)*per_world].astype(float)
     corners = np.array([np.asarray(c)-[length, 0, height]+np.asarray(h)*signs for c, h in bucket_boxes(config)
                         for signs in np.stack(np.meshgrid(*[[-1, 1]]*3), -1).reshape(-1, 3)])
+    front = -length-arm["wall_thickness_m"]
+    if arm.get("lip_bevel") is not None:
+        from .machine import bucket_corners
+        corners = bucket_corners(config)-[length, 0, height]
+        front = min(front, corners[:, 0].min())
     rows = []
     for particle in np.flatnonzero(events)[np.argsort(events[events > 0])][:most]:
         step = int(events[particle]-1)
@@ -386,7 +391,7 @@ def floor_exits(diagnostics, record, config, world, most=20):
         point = where[particle, 1]
         rows.append({"time_s": step*sim["mpm_dt_s"], "world_xyz_m": where[particle, 0].tolist(),
                      "bucket_frame_xyz_m": point.tolist(), "bucket_lowest_point_height_m": lowest,
-                     "under_bucket_footprint": bool(-length-arm["wall_thickness_m"] <= point[0] <= arm["wall_thickness_m"]
+                     "under_bucket_footprint": bool(front <= point[0] <= arm["wall_thickness_m"]
                          and abs(point[1]) <= .5*arm["bucket_size_m"][1]+arm["wall_thickness_m"])})
     return {"count": int((events > 0).sum()), "first": rows}
 

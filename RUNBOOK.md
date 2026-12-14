@@ -430,7 +430,7 @@ PYTHONPATH=src python -m newton_demo.earth_hole.cli validate --check cylinder \
   --config configs/earth_hole_v2/target.json --output results/earth_hole_v2/cylinder_check
 ```
 
-The command exits 0 when all ten checks pass. Each base depth has 25 centre
+The command exits 0 when all twelve checks pass. Each base depth has 25 centre
 and bottom offset combinations, except 0.25 m, where five offsets extend
 below the bed floor and are recorded as skipped. The report records the
 particle clearances used to construct empty cylinders. It separately records
@@ -438,12 +438,183 @@ cuts made by particle centre, which can leave real soil across the bottom
 and do not measure the numerical floor. The particle reading counts every
 particle not marked removed, including sparse soil above a deep floor. Cubes
 are clipped to the cylinder's vertical interval before their volumes are spread
-over metric columns. The resting-soil filter applies only to rim mass.
+over metric columns. Rim mass counts every particle not marked removed that
+started within the cylinder and ends in the metric grid outside its footprint.
+Soil left inside the hole and soil brought up from below the cylinder bottom
+do not count as rim soil. No airborne filter is used for this metric.
 For an empty cylinder the round-edge error only raises the reading: a vertical wall at the radius
 reads 0.75 to 1.46 % for zero true fill in this sweep, so a true fill of 1.5 to
 1.9 % can fail the 2 % rule.
 The score's energy reference is 5,000 J of quasi-static estimated energy. Its
 fill penalty weight is provisional and is not connected to a planner yet.
+
+### Matched single-stroke lip pilot
+
+`lip_pilot` runs blunt, chamfer and wedge lips in that order on the first study's
+bed. The chamfer has zero extension and a 5 mm front edge, cut inside the blunt
+outline. The wedge extends the plate underside 50 mm and has a 5 mm edge. It
+makes a deeper and longer cut, so its adoption is left to the user. The chamfer
+is smaller than the 40 mm grid and may show no effect.
+
+Each lip runs eight untouched worlds: swing 0.0 and 0.3 rad at lip depths 75,
+30, 45 and 60 mm, in that order. World 0 is the 75 mm stroke at zero swing. The
+lip end radius is 0.81 m and the run is 0.23 m. All three lips use the blunt
+run's settled surface heights to build identical references, with the same
+seed. Two 0.5 s holds precede removal of soil more than 0.15 m above each
+world's settled surface, followed by one 0.5 s hold.
+
+The rim window is a cylinder 0.3 m in diameter and 0.20 m deep. Its bottom
+includes the deepest reference outline of every lip and stays above the
+metric grid floor. Rim soil counts particles originating inside that cylinder.
+Each lip saves every world's initial settled particles in `settled_bed.npz`.
+Together with the final particles in `cycle_04_rest_after_removal/trajectory.npz`,
+these allow a different window to be measured without repeating the simulation.
+Worlds do not settle to identical beds. World 0's bed is also in the replay files.
+
+```bash
+sbatch --account=<allocation> scripts/narval/lip_pilot.sbatch
+# Or on a GPU workstation:
+PYTHONPATH=src python -m newton_demo.earth_hole.cli validate --check lip \
+  --config configs/earth_hole_v2/lip_pilot.json --output results/earth_hole_v2/lip_pilot
+for lip in blunt chamfer wedge; do
+  PYTHONPATH=src python -m newton_demo.earth_hole.cli replay \
+    --run "results/earth_hole_v2/lip_pilot/$lip" --output "results/earth_hole_v2/lip_pilot/$lip/video" --record
+done
+
+# CPU code-path test only. Use a Python 3.12 environment with Newton and Warp.
+# -O bypasses the CUDA assertion. This intentionally exits 1: it is not a GPU
+# qualification and runs only the first two strokes, both 75 mm deep.
+# The coarse blunt stroke can fail soil_below_floor; keep that failure and its limits.
+PYTHONPATH=src python -O -m newton_demo.earth_hole.cli validate --check lip \
+  --config configs/earth_hole_v2/lip_pilot.json \
+  --override '{"simulation":{"device":"cpu","particle_spacing_m":0.04,"world_count":2,"mpm_iterations":10}}' \
+  --output /tmp/earth_hole_lip_cpu
+PYTHONPATH=src python -m pytest -q -p no:cacheprovider tests/test_earth_hole_v2_lip.py \
+  tests/test_earth_hole_v2_cylinder.py tests/test_earth_hole_removal.py \
+  tests/test_earth_hole_dig.py tests/test_earth_hole_robot.py
+```
+
+`lip_pilot.json` contains the three tables, means, limits and adoption decision.
+Each completed lip is also written immediately to `lip_pilot_<lip>.json`, so a
+later lip failure does not lose its rows. JSON calls the fill figure
+`rim_window_fill_fraction`; the printed table labels it as the 0.20 m rim-window
+fill. It is not the fill of the study's 0.10 m pass cylinder.
+Every row reports the deepest outline reach along the reference and the radius
+of its lowest point at the end of the level run. Radius is projected into the
+stroke's arm plane. These are reference geometry, not simulated terrain.
+Each row reports rim / (rim + bucket load); each lip reports the mean of those
+stroke shares. Zero displacement gives null. Energy covers the dig cycle and
+is a quasi-static estimate, not measured consumption.
+
+`adopt_bevel` refers only to the chamfer. Adoption requires at least 30 % less
+mean rim soil, less than 10 % mean bucket-load loss, all blunt and chamfer
+strokes feasible and valid, and the chamfer's sampled solid-crossing gate.
+`adopted_lip` is `chamfer` or `blunt`. The wedge reports the same two ratios in
+`wedge_meets_ratios`, and its gate and table validity separately. It always
+sets `wedge_needs_user_decision` to true. CPU and partial-table runs cannot
+adopt the chamfer. The command exits 0 only for three complete, feasible and
+valid GPU tables, regardless of adoption ratios or the sampled crossing gates.
+
+The pilot repeats the existing wall-passage and floor-exit monitors in every
+world at the 5 ms coupling cadence. It reports box-slab depth but does not
+apply the first study's 6.25 mm penetration gate or rerun the full contact
+qualification matrices. Rest momentum residuals are reported but do not gate
+rest validity, as in `removal.py`. For chamfer rows,
+`maximum_wall_slab_depth_m` still treats the cut-away triangle as wall. Its
+roughly 8 mm reading must not be read as penetration of the chamfer solid.
+
+For each bevel, `runs.<lip>.solid` reports the deepest particle centre inside
+the solid, unique gated crossing mass and tip-pass mass from world 0's snapshots.
+The tested solid runs from the tip at x = -t/2 - length to x = 0 in lip coordinates, across the
+full plate width, between the underside and sloping top. For the chamfer this
+is the plate's remaining front region. Depth is the perpendicular distance to
+the nearest top, underside, tip or side face. The x = 0 plane only bounds the
+sample region, so it is not a free face in the depth calculation.
+
+A side change is sampled above the sloped top and then below the underside,
+or the reverse, with only in-solid samples between. It is gated if both side
+samples are at least 6.25 mm behind the tip face and at least 6.25 mm inside
+both side faces. The side condition is `|y| <= width/2 + thick - 0.00625`.
+It also gates if an intervening sample is more than 6.25 mm inside the solid.
+One quarter-wall reference sets all three margins. Other side changes are
+tip passes. Each category counts unique particles; separate events can put a
+particle in both categories. State continues across the dig and rests.
+Removed particles are excluded. A 65 ms sample can miss a fast crossing.
+Snapshot positions are quantized to 0.1 mm. This does not qualify continuous
+passage or other worlds.
+
+The final chamfer check subtracts the blunt run's gated mass in the chamfer
+region from the chamfer's gated mass. That excess must be at most 1 % of the
+chamfer run's world-0 peak cavity mass over the dig and rests. A negative
+excess passes. A missing mass fails. The control comes from the same pilot,
+under `runs.blunt.bevel_region_controls.chamfer`. The wedge gate uses its
+absolute mass and its own peak cavity mass. Its region is open space on the
+blunt bucket, so the blunt wedge reading is not a baseline.
+`wedge_needs_user_decision` stays true.
+
+`comparisons.<lip>.solid_crossing` records the absolute mass and fraction,
+peak cavity mass and 1 % limit. The chamfer entry also records the blunt
+control's mass and fraction, the excess mass, and the excess divided by the
+chamfer peak. The control fraction uses the blunt peak, which is also saved.
+The per-lip JSON files are written as each run returns. Their solid summaries
+and blunt controls contain absolute readings, tip passes and sample series,
+without pass flags or limits. The excess check belongs to `lip_pilot.json`.
+
+The rule was fixed before any GPU run of this lip pilot. The old 2.5 mm
+interior threshold and tip-only endpoint margin read 0.294 to 1.130 % on the
+qualified blunt lip itself at the pilot resolution: 243,000 particles at
+13.33 mm spacing. The chamfer region is inside that solid. Soil sliding down
+past the front edge during curl reached 2.5 to 6.9 mm inside the outline;
+some endpoints also lay within 6.25 mm of a side face. The coarse CPU runs
+had centres only 1.1 to 2.2 mm deep and did not reveal this problem.
+
+The table applies both rules to the first 8.5 s of cycle 1 in eight saved
+first-study records. Peak cavity mass uses that same interval. The saved
+records were read without changes. Counts match the reviewer's independent
+`real_variants.py`, including its side margin. No new blunt reading exceeds
+0.5 %. The maximum is 0.452 %.
+
+| Record under `results/earth_hole/` | Peak cavity (kg) | Old particles | Old mass (kg) | Old / peak (%) | New particles | New mass (kg) | New / peak (%) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| pilot/heuristic_fourth | 5.97940 | 12 | 0.044373 | 0.742 | 0 | 0.000000 | 0.000 |
+| pilot/heuristic_offaxis | 6.19757 | 18 | 0.066560 | 1.074 | 2 | 0.007396 | 0.119 |
+| study/round_medium/scene_7/heuristic_episode_recorded | 5.87586 | 15 | 0.055467 | 0.944 | 3 | 0.011093 | 0.189 |
+| study/round_medium/scene_7/cem_mpc_recorded | 3.88271 | 6 | 0.022187 | 0.571 | 0 | 0.000000 | 0.000 |
+| study/round_medium/scene_7/surrogate_mpc_recorded | 3.25407 | 8 | 0.029582 | 0.909 | 0 | 0.000000 | 0.000 |
+| mpc/pilot_42/heuristic_episode_recorded | 5.96091 | 15 | 0.055467 | 0.931 | 1 | 0.003698 | 0.062 |
+| mpc/pilot_42/cem_mpc_recorded | 3.76807 | 3 | 0.011093 | 0.294 | 0 | 0.000000 | 0.000 |
+| mpc/pilot_42/surrogate_mpc_recorded | 3.27256 | 10 | 0.036978 | 1.130 | 4 | 0.014791 | 0.452 |
+
+Replay draws the unchanged rigid boxes, saved particles and lip paths. Its green
+bottom outline marks 0.20 m below the measured bed, its yellow outline marks
+the inherited allowed top envelope, and its violet outline marks the inherited
+spoil zone. All three are lifted 4 mm for visibility. These are legacy target
+overlays, not a drawing of the bevel collider or
+the study's pass cylinder. The pilot sets `target.overdepth_m` to 0 and
+`site.floor_clearance_m` to 0.02 so the overlay target is valid with asserts on.
+Only `target.make_target` reads those configuration keys; the pilot's physics
+and rim measurements do not use them. The bevel changes the MPM collider only.
+Inherited spoil metadata is retained because the shortened-reference builder
+reads it; no dump or disposal metric is used. The Narval job requests one A100
+for 1 h 30. Three videos have a 15 minute timeout each, reserving 45 minutes for tests and the three runs.
+The job records CPU test failures and continues to the GPU pilot. Its final
+exit status stays nonzero if tests or a later step fail. A local stub check
+confirmed that a test exit of 7 still runs the pilot and three replay commands,
+then exits 7. The lip tests gave 24 passed and 1 CUDA skip. The five-file command
+above gave 58 passed, 3 CUDA skips and the known robot energy-sum failure at
+`f9baf32` (2.50349785e-7 J at relative tolerance 1e-9).
+The changed pilot completed a fresh two-world CPU run with 40 mm particles
+and 10 MPM iterations under `codex/b2_fix3/cpu_dry_run/` in the delegated
+scratch folder. It wrote all twelve cycle folders, three immediate per-lip
+files and the final report with the excess fields. Both bevel masses and the
+blunt chamfer control are zero. Both crossing gates pass. The overall command
+exits 1 for the CPU device, partial tables and the existing coarse blunt
+world-1 floor failure. All six rows' physical measurements match the prior
+CPU run. Saved-array recomputation matches the crossing summaries and final
+decisions. All twelve replay overlay checks pass with asserts on.
+With `lip_bevel` absent, the first study's air and pilot configs match HEAD
+exactly for collider meshes, outlines, references and floor-exit diagnostics.
+GPU timing and MP4 rendering have not been checked for this pilot.
 
 ## Articulated GPU throughput study
 

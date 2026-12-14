@@ -77,59 +77,69 @@ batches:
 
 ### Batch 2: bevelled lip, single-stroke pilot
 
-Status: not started. Depends on Batches 1 and 3 (rim soil is measured with Batch 3's function).
+Status: code written. Blocked after four review rounds on one question for the user (see the
+review history). The GPU run has not happened yet. Depends on Batches 1 and 3 (rim
+soil is measured with Batch 3's function).
 
-Scope: one config switch for a bevelled front edge on the bucket's bottom plate, the contact
-checks for that bucket, and a paired table of single strokes with the blunt and the bevelled lip.
-Uses the first study's bed, so the lip is the only change.
+Scope: one config key for a bevelled front edge on the bucket's bottom plate, and a paired table of
+single strokes with three lips. Uses the first study's bed, so the lip is the only change.
 
 Out of scope: the new bed, the new pass rule, any planner.
 
 Implementation steps:
 
 1. Add the bevel to the bucket's collider mesh. `scene.union_mesh` builds the bucket from
-   axis-aligned boxes only, so the bevel is made after it, by moving the eight or so vertices of the
-   bottom plate's front face. The mesh keeps its topology and stays watertight. Starting geometry:
-   a wedge added in front of the plate, as the spec says. Its tip is 50 mm ahead of the plate's
-   present front face and 5 mm tall, its underside is flat and level with the plate's underside,
-   and its top slopes up to the bucket's floor where the side walls begin. Soil rides up the slope
-   into the bucket. A config key under `excavator` turns it on. The default is off.
-2. Both lips follow the same path: the lip reference point does not move. Any clearance check
-   that uses the bucket's outline (`machine.bucket_corners`) includes the wedge's tip when the
-   bevel is on.
-3. Repeat the first study's wall-crossing and floor-leak checks for the bevelled bucket
-   (`contact.watertight`, `contact.qualify` and the passage monitors of `validate --check pilot`).
-   The wedge is thinner than the 40 mm grid, so the pilot also reports the soil mass found inside
-   the wedge's solid and the soil that crossed it.
-4. Write `lip_pilot`: 8 worlds, one stroke each on untouched ground, at the swing angles and lip
-   depths of a small fixed table. Rim soil is measured with Batch 3's `cylinder_fill`, against a
-   cylinder centred under each stroke. From the review of Batch 3, done first in this batch: the rim
-   figure counts every particle that is not removed (today it drops resting soil the airborne test
-   flags and reports it nowhere), a test asserts rim soil is zero for soil left inside the hole, and
-   the unused `cylinder_weights` field is deleted. Run it once per lip. Each stroke is `dig.cycle_without_dump`, a
-   rest, and `Episode.remove_particles`. Per stroke report the bucket load (removed kg), the soil
-   from inside the cylinder that ends on the ground outside it (rim soil), estimated energy, peak
-   torques, feasibility and validity.
-5. Apply the adoption rule from the spec, written into the code before the run. The bevel is
-   adopted if mean rim soil falls by 30 % or more and mean bucket load falls by less than 10 %.
+   axis-aligned boxes only, so the bevel is made after it, by moving vertices of the bottom plate's
+   front face. The mesh keeps its topology (52 vertices, 100 triangles, 150 edges) and stays
+   watertight. The key is `excavator.lip_bevel = {"length_m", "edge_height_m"}`. Absent means the
+   blunt lip, and the first study's meshes are then unchanged vertex for vertex.
+2. Three lips, because the review showed that a wedge added in front also digs a bigger cut:
+   - blunt: the first study's lip, volume 0.0062775 m3.
+   - chamfer: `length_m` 0. Only the top front edge drops, to 5 mm above the underside. The outline
+     equals the blunt one, so both dig the same cut. Volume 0.0062400 m3, four vertices move.
+   - wedge: `length_m` 0.05. The tip is 50 mm ahead of the old front face and 5 mm tall, with a flat
+     underside. Volume 0.0064650 m3, eight vertices move. It reaches about 25 mm deeper and its
+     trench ends at radius 0.749 m against 0.799 m.
+3. All lips follow the same path: the lip reference point does not move. `machine.bucket_corners`
+   includes the wedge's tip, so every clearance check that uses the outline sees it.
+4. `lip_pilot.py` (`validate --check lip`): 8 worlds, one stroke each on untouched ground, swing
+   angles 0.0 and 0.3 rad, lip depths 0.03, 0.045, 0.06 and 0.075 m. Each stroke is
+   `dig.cycle_without_dump`, a rest, and `Episode.remove_particles`. Rim soil is measured with
+   `cylinder_fill` against a 0.20 m deep cylinder centred under each stroke, deep enough to hold
+   every stroke (deepest reach 131.5 mm). Per stroke it reports bucket load, rim soil, rim share
+   (rim soil over rim soil plus load), estimated energy, peak torques, reach, feasibility and
+   validity. From the review of Batch 3, done first in this batch: rim soil counts every particle
+   that is not removed, and the unused `cylinder_weights` field is deleted.
+5. The lips are thinner than the 40 mm grid, so the pilot tests whether soil passes through the
+   bevel's solid, from world 0's particle snapshots (65 ms apart). A particle counts as a crossing
+   if it goes from above the solid to below it, or back, with only in-solid samples between, and
+   either both side samples lie at least 6.25 mm behind the tip face and inside the side faces, or
+   a sample between was more than 6.25 mm inside the solid. Other side changes are counted as tip
+   passes and are reported without a limit. The blunt run reports the same count in each
+   bevel's region as a control.
+6. The adoption rule, written into the code before any GPU run. The chamfer is adopted if mean rim
+   soil falls by 30 % or more, mean bucket load falls by less than 10 %, every stroke of both
+   tables is feasible and valid, and its crossing mass exceeds the blunt control's by at most 1 % of
+   the stroke's peak cavity mass. The wedge is never adopted by the code. Its ratios and its own
+   crossing reading are reported, and the user decides.
 
-Validation: a CPU test that the bevelled mesh is closed (every edge shared by two triangles) and
-that its volume is smaller than the blunt one by the wedge's volume. One Narval job writes
-`results/earth_hole_v2/lip_pilot/lip_pilot.json` and a short table.
+Validation: CPU tests of the meshes (closed, volumes equal to the analytic values), the outline,
+the crossing rule and the adoption arithmetic. One Narval job, `scripts/narval/lip_pilot.sbatch`,
+writes `results/earth_hole_v2/lip_pilot/lip_pilot.json`, one JSON per lip, and three videos.
 
-Acceptance criteria: both lips have a full table of feasible, valid strokes. The bevelled bucket
-passes the contact checks. The decision (adopt or keep the blunt lip) is recorded in `PROGRESS.md`
-and in the spec, with the numbers.
+Acceptance criteria: all three lips have a full table. The decision on the chamfer (adopt or keep
+the blunt lip) is recorded in `PROGRESS.md` and in the spec, with the numbers. The wedge's numbers
+go to the user.
 
-Review focus: the mesh stays watertight, and the two runs differ only in the lip.
+Review focus: the mesh stays watertight, and the runs differ only in the lip.
 
-Risk: the MPM grid is 40 mm and the bevel is 25 mm tall. The solver may not resolve it, and the
-two lips may then give the same result. That is a valid outcome and means the blunt lip stays.
+Risk: the MPM grid is 40 mm and the chamfer is 12.5 mm by 20 mm. The solver may not resolve it,
+and the lips may then give the same result. That is a valid outcome and means the blunt lip stays.
 
 ### Batch 3: the cylinder-fit rule, measured on known particle scenes
 
 Status: done 2026-12-13. Three review rounds, the third with no blockers. 31 CPU tests pass and
-`validate --check cylinder` passes ten of ten checks.
+`validate --check cylinder` passed ten of ten checks. Batch 2 added two checks, twelve in all.
 
 Scope: the new pass rule and the new planner score as plain functions, tested on synthetic
 particle scenes. No simulation.
@@ -373,7 +383,8 @@ the first study.
 
 These do not block Batches 2 to 4.
 
-1. The bevel's dimensions. The spec gives none. Batch 2 starts from a 50 mm slope to a 5 mm edge.
+1. The wedge lip. It digs a bigger cut than the blunt lip, so the code cannot adopt it. The user
+   decides after Batch 2's GPU run.
 2. Scenes per hole and which diameters enter the frozen study. The first study ran three scenes
    per method. Batch 10 freezes this from the measured cost per episode.
 
@@ -390,6 +401,25 @@ These do not block Batches 2 to 4.
   points low and passed 6 cylinders holding 3.5 to 12 % soil. Fixed by a fresh Codex agent.
 - Batch 3, round 3, fresh Claude reviewer: no blockers. 20 of 24 mutations of the function are
   caught by the tests. Suggestions carried into Batch 2.
+- Batch 2, round 1, 2026-12-13, fresh Claude reviewer, code by Codex: blocked. Rim soil was measured
+  in a 0.10 m window that the strokes dig below, only world 0's settled bed was saved, and the wedge
+  digs about 25 mm deeper and 50 mm further than the blunt lip, so the comparison was not fair.
+  Fixed by a fresh Codex agent: 0.20 m window, all beds saved, the chamfer as a third lip.
+- Batch 2, round 2, fresh Claude reviewer: blocked. The three video steps of the job would crash in
+  `target.make_target`, and the crossing count included soil sliding past the tip (2.7 to 8 % on
+  the blunt lip). Fixed by a fresh Codex agent.
+- Batch 2, round 3, fresh Claude reviewer: blocked on one finding. On eight saved records of the
+  first study at full resolution the blunt lip itself read 0.29 to 1.13 % on the chamfer's crossing
+  gate, against a 1 % limit. The coarse CPU runs could not show it. Everything else in the job's
+  path ran clean with asserts on. Repair by a fresh Codex agent: 6.25 mm thresholds, and the chamfer
+  is gated on its excess over the blunt control from the same pilot.
+- Batch 2, round 4, fresh Claude reviewer: blocked on one finding, escalated to the user. The
+  repaired rule reads 0 to 0.45 % on the blunt lip, as intended. But the chamfer is 12.5 mm long, so
+  the 6.25 mm margins leave only its rear half covered. A synthetic leak through the chamfer reads
+  8 to 48 % of its true mass, and a leak through the front half reads zero and is counted as a tip
+  pass. A pass therefore bounds a leak at roughly 2.5 to 13 % of peak cavity mass, not 1 %. The wedge
+  reads 79 to 84 % of a leak and is fine. Open: whether the chamfer may be adopted with this
+  coverage stated, and the notes in the code and docs that state it.
 
 ## Final acceptance criteria
 
