@@ -239,7 +239,10 @@ heuristic react to its measured stick torque, move the hole centre to radius 0.9
 episode continue after an infeasible cycle. Implemented in `f12b5c5`; review round 6 found no
 blockers. Shallow hole at the new centre passed (job 12391940): 7 feasible cycles, 1.93 % fill,
 468 J per kg. Deep hole at the new centre: job 12391942 stopped after 14 feasible cycles on Narval's
-home disk quota, not on soil; rerun as job 12394505 with output on scratch.
+home disk quota, not on soil; rerun as job 12394505 with output on scratch. That rerun used
+all 100 cycles, every one feasible and valid, and stalled near 6 % fill (5.27 % at best). The
+diagnosis found the far bottom corner out of reach of the stroke template at centre x = 0.15, and
+the chooser scoring soil outside the cylinder. Waiting on a user decision about the centre.
 
 Scope: the terrain-reading heuristic adapted to the cylinder-fit rule and the deeper cut range, run
 as full episodes.

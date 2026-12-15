@@ -4730,3 +4730,81 @@ The verified result folders were moved from Narval home to
 `/home/fjavid/scratch/earth_hole_v2_archive/` after their file lists and sizes
 were checked against the Mac copies. The rerun (job 12394505) writes to
 scratch through a link at `results/earth_hole_v2/heuristic_deep_12394505`.
+
+#### Deep hole at the new centre, rerun, 2026-12-15
+
+Narval job 12394505, commit `3378d5a` (code unchanged since `f12b5c5`), CPU
+tests and video skipped, output on Narval scratch. Wall time 3 h 14 min. The
+episode used its full 100-cycle budget and did not pass. All 100 cycles are
+feasible with valid physics, so the stop is the budget, not the machine or the
+soil. Removed 312.8 kg in total, 841 J per kg (quasi-static estimate). Outputs
+are in `results/earth_hole_v2/heuristic_deep_12394505/`; the Mac copy was
+checked against Narval by file list and size (1,408 files).
+
+| Cycle | Fill after (%) | Removed (kg) | Load (L m) | Load limit in force (L m) | Peak stick torque (Nm) | Error at cut deadline (mm) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 73.22 | 7.36 | 0.697 | 0.700 | 536 | 14.0 |
+| 10 | 35.31 | 4.39 | 0.507 | 0.542 | 686 | 21.1 |
+| 15 | 21.68 | 4.49 | 0.728 | 0.746 | 904 | 27.0 |
+| 20 | 19.41 | 2.97 | 0.428 | 0.467 | 618 | 20.9 |
+| 30 | 13.94 | 4.23 | 0.621 | 0.705 | 700 | 24.3 |
+| 32 | 11.80 | 3.27 | 0.674 | 0.701 | 849 | 29.6 |
+| 40 | 8.99 | 2.89 | 0.639 | 0.883 | 518 | 17.9 |
+| 50 | 7.11 | 4.11 | 0.993 | 1.324 | 618 | 22.0 |
+| 60 | 7.38 | 2.89 | 0.892 | 1.400 | 547 | 19.5 |
+| 69 | 5.27 | 2.07 | 1.266 | 1.400 | 413 | 12.5 |
+| 80 | 6.71 | 1.73 | 0.624 | 1.400 | 304 | 9.6 |
+| 90 | 6.26 | 1.11 | 0.968 | 1.400 | 419 | 13.9 |
+| 100 | 6.12 | 0.87 | 0.954 | 1.400 | 203 | 6.7 |
+
+The full per-cycle table is in `cycles/NNN.json` and was printed by the
+watcher. The highest stick torque was 904 Nm (cycle 15) and the largest error
+at the cut deadline was 29.6 mm (cycle 32), 0.4 mm inside the 30 mm limit. The
+load limit in force fell to 0.424 L m at cycle 19, then rose and sat at its
+1.40 cap from cycle 55 on. The fill reached 5.27 % at cycle 69 and stayed
+between 5.3 and 7.4 % for the last 50 cycles while the mass per stroke fell
+to about 1 kg. So the hole stalled near 6 %, three times the 2 % limit.
+
+At cycle 100 about 900 unremoved particles sit inside the cylinder, almost all
+in its bottom 10 cm, and more than half of them against the far wall (more than
+0.10 m beyond the centre, away from the machine). Chosen strokes end at radius
+0.64 to 0.68 m in the stroke frame and start no farther than about 0.92 m.
+Candidate strokes that start farther out at the depth of that soil are rejected
+as unreachable or near-singular, and most mid-range candidates are rejected by
+the load gate even at its 1.40 cap.
+
+Diagnosis (read-only, CPU, saved states; rerunning `choose_stroke` on states
+60 and 99 reproduces the recorded actions for cycles 61 and 100 exactly):
+
+- Of the 6.12 % left at cycle 100, 5.43 points lie within 5 cm of the bottom.
+  3.42 points lie on the far side (more than 0.10 m beyond the centre) and 1.34
+  on the machine side. Removing everything beyond 0.10 m on the far side would
+  still leave 2.73 %. About 2.5 of the 3.1 kg left started outside the
+  cylinder and slumped in; the final banks stand near 30 degrees.
+- Reach at the bottom, in the swing-axis frame, with the existing IK and
+  `motion.build`: a static lip pose reaches radius 1.14 m; a full stroke on
+  flat entry ground starts no farther than 1.11 m (beyond that, a reference
+  cylinder speed violation); on the cycle-100 terrain with the 35 degree entry,
+  no start beyond 1.00 m builds, because the entry meets the far bank. The far
+  bottom corner is at radius 1.15 m for centre x = 0.15, so it is out of reach.
+  The earlier reach map, which set the centre at 0.95 m, found the near side
+  short; the stroke template makes the far side the binding one.
+- Load gate: on state 99, 16 of the 42 kinematically valid candidates fail
+  only on the load gate. The best has L = 1.50 L m (lip 0.259 m under grade
+  times 5.79 L) and would take about 1.8 points of fill. The fit
+  T = 456.7 L + 329 Nm predicts 1,014 Nm for it, but that fit overpredicts
+  cycles 51 to 100 by a median 277 Nm; strokes at L 1.27 to 1.35 measured 331
+  to 413 Nm.
+- The chooser scores the swept and dilated floor region, so late strokes put
+  only 2 to 21 % of their predicted cut inside the cylinder, and 20 of the last
+  52 strokes used yaw 0.30 rad, outside the cylinder's 0.21 rad half-angle.
+  Only 6 % of the mass removed in cycles 51 to 100 was inside the cylinder.
+- The near slope reaching the bed edge on the machine side (`meets_machine_side_wall`
+  from cycle 54) is a lowered slope, not a spoil pile, and does not affect
+  validity (at least 0.145 m of soil under every path).
+
+Conclusion: at centre x = 0.15 the 0.4 m by 0.25 m hole cannot pass with this
+arm and stroke template, because the far bottom corner is out of reach. The
+reachable bottom band, from end radius 0.66 m to start radius 1.11 m, is
+0.45 m wide, so a centre near x = 0.085 to 0.10 fits it with about 25 mm to
+spare per side. Next steps wait for a user decision.
