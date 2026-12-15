@@ -17,8 +17,11 @@ from .metrics import cylinder_fill
 
 ENERGY_KIND = "quasi-static estimate, not measured consumption"
 TEMPLATE_LIMIT = "reach limit of the stroke template; not a soil result"
-# Job 12358924: all 42 feasible strokes with lips deeper than 0.12 m had
-# load <= 0.70 L m; the stroke that missed its cut deadline had 1.27 L m.
+# Job 12358924 (ends 0.68 m and more): all 42 feasible strokes with lips
+# deeper than 0.12 m had load <= 0.70 L m; the stroke that missed its cut
+# deadline had 1.27 L m. The limit is conservative for runs ending nearer the
+# machine: job 12373525 ran two feasible strokes ending at 0.61 to 0.62 m with
+# loads 1.230 and 1.338 L m (cut errors 25.5 and 25.1 mm). This gate rejects them.
 LOAD_AT_DEPTH_MIN_M = .12
 LOAD_AT_DEPTH_MAX = .70  # lip depth [m] times soil above the plate underside [L]
 LOAD_FORWARD_MARGIN_M = .05

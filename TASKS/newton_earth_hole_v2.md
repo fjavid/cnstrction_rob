@@ -226,8 +226,11 @@ Status: in progress. First GPU episodes done 2026-12-14 (Narval jobs 12358923 an
 but one cycle feasible, neither hole passed (5.39 % and about 8 to 12 % fill). The stroke choice
 was redesigned from the diagnosis (see the review history and `PROGRESS.md`). Review round 4
 cleared the shallow job and blocked the deep job on a missing load bound at depth. The shallow
-rerun passed on the GPU (Narval job 12373525): 7 feasible cycles, 1.74 % fill, 412 J per kg. The
-load gate for the deep hole is written and in review round 5, with the deep rerun on the GPU.
+rerun passed on the GPU (Narval job 12373525, commit `c579a98`): 7 feasible cycles, 1.74 % fill,
+412 J per kg. A load gate at depth was then added. Review round 5 found the code sound and the
+records wrong: the gate also rejects the last two strokes of that passing shallow episode, so
+the pass does not describe the committed code. Records corrected. Both holes are rerun on the
+committed code.
 
 Scope: the terrain-reading heuristic adapted to the cylinder-fit rule and the deeper cut range, run
 as full episodes.
@@ -503,6 +506,13 @@ the first study.
   feasible deep strokes are at or under 0.70 and the one that missed the deadline is at 1.27. The
   shallow job was cleared and rerun. Repair by a fresh Codex agent: a load gate at depth and
   lighter retry rungs.
+- Batch 5, round 5, 2026-12-14, fresh Claude reviewer, on the load gate: blocked on the records,
+  not the code. Two strokes of the passing shallow rerun (job 12373525, cycles 6 and 7) had lips
+  140 mm under grade and loads 1.338 and 1.230 L m and were feasible; the gate rejects both. So
+  the 0.70 limit separates the deep job's strokes only, is over-restrictive for runs ending near
+  0.61 m, and the shallow pass belongs to the commit before the gate. Several sentences in the
+  docs, two code comments and both config notes were wrong after the rerun. The orchestrator
+  corrected the text and queued the shallow hole on the committed code.
 
 ## Final acceptance criteria
 

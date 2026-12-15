@@ -839,8 +839,10 @@ D = 0.12 m and B = 0.017 m. It bounds the bite on flat floor sweeps at 75,
 46 and 17 mm for 0, 60 and 120 mm median ground depth. The fit behind it
 is weak: 5.10 mm RMS error and 13.09 mm maximum underprediction. Median
 bite and cut error correlate at 0.34 over the first 71 GPU strokes. Cycle
-60 failed with its lip 28.93 mm above median ground. End radii 0.57 to
-0.66 m were never executed on the GPU.
+60 failed with its lip 28.93 mm above median ground. Job 12373525 executed
+six strokes ending at 0.61 to 0.62 m, with lips 75 to 140 mm under grade and
+cut errors 13.5 to 25.5 mm. Other near-range ends, and near-range lips deeper
+than 140 mm, were not executed on the GPU.
 
 The load gate supplies the empirical bound for cut-deadline control at
 depth. For lips deeper than 0.12 m under the original grade, reject loads
@@ -851,8 +853,12 @@ of final_surface and bottom plus cylinder_occupied_height. It includes
 heaps above grade. The check covers all 60 deep and 16 shallow cycles.
 All 42 feasible deep strokes past 0.12 m are at or below 0.698389 L m.
 The failed stroke is 1.270564 L m at 35.212 mm error. Keep 0.70 L m,
-which leaves 0.570564 L m below the failure. No shallow stroke crosses
-0.12 m. PROGRESS.md contains the full load table.
+which leaves 0.570564 L m below the failure. This separation holds inside
+deep job 12358924 only. In shallow job 12373525, which ran before the gate,
+cycles 6 and 7 had lips 140 mm under grade and loads 1.338 and 1.230 L m and
+were feasible (25.1 and 25.5 mm). The gate rejects both, so it is
+over-restrictive for runs ending near 0.61 m. The shallow pass of job
+12373525 belongs to commit `c579a98`. PROGRESS.md contains the load tables.
 
 When the taper or 75 mm guard sets a lip deeper than 0.12 m, the ladder
 also tries lips 20 and 50 mm above median ground. Existing lower rungs

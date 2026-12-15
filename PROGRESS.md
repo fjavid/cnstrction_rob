@@ -3819,7 +3819,9 @@ past 0.12 m, a run set by the taper or 75 mm guard also tries lips 20 and
 50 mm above median ground. The guard, bottom floor and search ceiling
 still apply. The load gate below supplies the empirical bound for
 cut-deadline control at depth. The actual 30 mm acceptance limit is fixed.
-End radii 0.57 to 0.66 m were never executed on the GPU.
+End radii 0.57 to 0.66 m were not executed in the first two GPU jobs. Job
+12373525 later executed six strokes ending at 0.61 to 0.62 m (see review
+round 5 below).
 
 Scripts `taper_data.py` and `taper_fit.py`, CSV/JSON rows and the fit are under
 `/private/tmp/claude-501/-Users-farhad-work-personal-cnstrction-rob/12ca5789-bd36-4f6c-99e4-72e513010395/scratchpad/codex/b5_fix3/`.
@@ -3890,6 +3892,40 @@ All 42 feasible strokes are at or below 0.698389 L m. The failed stroke is
 Keep `LOAD_AT_DEPTH_MAX = 0.70 L m`. It is 0.001611 L m above the largest
 feasible observation and 0.570564 L m below the failure. No threshold
 adjustment is needed.
+
+#### Review round 5: the load gate against the shallow rerun
+
+The shallow rerun (job 12373525) ran on commit `c579a98`, before the load
+gate. Round 5 recomputed the load number for its seven strokes:
+
+| Cycle | End radius (m) | Lip under grade (mm) | Soil (L) | Load (L m) | Error at cut deadline (mm) | Under the gate |
+| ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | 0.71 | 75.0 | 9.32 | 0.699 | 14.8 | not applied |
+| 2 | 0.62 | 75.0 | 9.59 | 0.719 | 13.9 | not applied |
+| 3 | 0.61 | 75.0 | 6.07 | 0.455 | 13.5 | not applied |
+| 4 | 0.61 | 114.7 | 8.22 | 0.942 | 19.4 | not applied, lip under 0.12 m |
+| 5 | 0.61 | 116.9 | 7.86 | 0.919 | 23.5 | not applied, lip under 0.12 m |
+| 6 | 0.61 | 140.0 | 9.56 | 1.338 | 25.1 | rejected |
+| 7 | 0.62 | 140.0 | 8.79 | 1.230 | 25.5 | rejected |
+
+- The statements above that no shallow stroke had a lip deeper than 0.12 m,
+  and that end radii 0.57 to 0.66 m were never executed, describe the first
+  two GPU jobs only. Job 12373525 executed six strokes ending at 0.61 to
+  0.62 m.
+- The 0.70 L m separation holds inside deep job 12358924 only. Cycles 6 and 7
+  of the shallow rerun were feasible at 1.338 and 1.230 L m, one of them above
+  the failed deep stroke's 1.271. Runs that end nearer the machine reach a
+  given error at about twice the load. A line through the 42 feasible deep
+  strokes predicts 48 and 45 mm for these two strokes; they measured 25.1 and
+  25.5 mm. The gate is on the safe side there and over-restrictive.
+- The committed code reproduces cycles 1 to 5 of the shallow rerun exactly and
+  rejects the strokes of cycles 6 and 7. On the same states it would choose
+  runs ending at 0.58 and 0.56 m with lips 113 and 100 mm under grade, which
+  predict 3 to 5 % less cut and 18 to 25 % less cylinder soil. So the shallow
+  pass recorded above is a result of `c579a98`, not of the code with the load
+  gate. The shallow hole is rerun on the committed code (see below).
+- The gate has a step at 0.12 m: a lip at 113 mm passes with load 0.906 while
+  a lip at 121 mm is held to 0.70. Not changed in this round.
 The gate rejects only lips deeper than 0.12 m and loads above 0.70 L m,
 with reason `load_at_depth`. The candidate's load is saved with the rejection.
 These observations motivate the gate. They do not prove that every admitted

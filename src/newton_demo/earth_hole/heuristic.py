@@ -110,8 +110,10 @@ def next_actions(fields, target, config):
 
 # The taper bounds bites on flat floor sweeps. Its fit to 71 GPU strokes and
 # five probes is weak (5.10 mm RMS error), not a cut-deadline error bound.
-# cylinder_episode's load gate limits strokes at depth. End radii 0.57 to
-# 0.66 m were never executed on the GPU. A GPU rerun must qualify feasibility.
+# cylinder_episode's load gate limits strokes at depth. Job 12373525 executed
+# six strokes ending at 0.61 to 0.62 m (lips 75 to 140 mm under grade, cut
+# errors 13.5 to 25.5 mm). Other near-range ends and deeper near-range lips
+# were not executed on the GPU.
 DEEP_BITE_REFERENCE_DEPTH_M = .12
 DEEP_BITE_MAX_M = .017
 
