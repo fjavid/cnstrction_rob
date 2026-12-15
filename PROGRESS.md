@@ -3926,6 +3926,68 @@ gate. Round 5 recomputed the load number for its seven strokes:
   gate. The shallow hole is rerun on the committed code (see below).
 - The gate has a step at 0.12 m: a lip at 113 mm passes with load 0.906 while
   a lip at 121 mm is held to 0.70. Not changed in this round.
+
+#### GPU reruns on the code with the load gate, 2026-12-14
+
+Energy is a quasi-static estimate, not measured consumption. Both jobs skipped
+the CPU tests (`EARTH_HOLE_SKIP_TESTS=1`); the deep job also skipped the video.
+
+**Shallow hole, Narval job 12377311 (20 min, exit 0, commit `1a72107`).** The
+hole passed after 8 cycles at 1.88 % fill. All 8 cycles are feasible with valid
+physics. Total removed 40.50 kg, 419 J per kg. This is the shallow result
+of the committed code. Outputs are in
+`results/earth_hole_v2/heuristic_shallow_12377311/`, with the video.
+
+| Cycle | Fill after (%) | Removed (kg) | End radius (m) | Yaw (rad) | Lip under grade (mm) | Error at cut deadline (mm) | Peak stick torque (Nm) | Feasible |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | 29.33 | 7.40 | 0.71 | +0.062 | 75 | 14.8 | 607 | yes |
+| 2 | 9.89 | 6.31 | 0.62 | -0.062 | 75 | 13.9 | 501 | yes |
+| 3 | 5.79 | 3.92 | 0.61 | +0.062 | 75 | 14.1 | 512 | yes |
+| 4 | 4.76 | 4.90 | 0.61 | -0.062 | 112 | 25.3 | 865 | yes |
+| 5 | 3.45 | 4.60 | 0.61 | +0.062 | 111 | 23.1 | 712 | yes |
+| 6 | 2.19 | 4.72 | 0.58 | -0.062 | 107 | 17.9 | 586 | yes |
+| 7 | 2.29 | 4.38 | 0.62 | +0.124 | 110 | 15.7 | 539 | yes |
+| 8 | 1.88 | 4.27 | 0.61 | -0.124 | 105 | 13.9 | 493 | yes |
+
+Cycle 1 repeats job 12373525 exactly. Cycle 2 reads 9.89 % against 9.78 %
+there, with the same action, so two GPU runs of one stroke are not bit for
+bit equal. With the gate the late strokes are lighter: 13.9 to 17.9 mm at the
+cut deadline in cycles 6 to 8, against 25.1 and 25.5 mm without it.
+
+**Deep hole, Narval job 12376486 (19 min, exit 1, commit `10d36f6`).** The
+episode stopped at cycle 9, which missed the cut deadline (31.5 mm against
+30 mm). Cycles 1 to 8 are feasible, all 9 have valid physics. Fill was
+27.66 % after cycle 9, against 38.05 % at cycle 9 of the first run. Total
+removed 56.42 kg, 6.3 kg per stroke against 2.3 in the first run. Outputs are
+in `results/earth_hole_v2/heuristic_deep_12376486/`.
+
+| Cycle | Fill after (%) | Removed (kg) | End radius (m) | Yaw (rad) | Lip under grade (mm) | Error at cut deadline (mm) | Peak stick torque (Nm) | Feasible |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | 73.01 | 7.34 | 0.73 | -0.080 | 75 | 12.9 | 569 | yes |
+| 2 | 59.27 | 7.12 | 0.59 | +0.080 | 75 | 15.2 | 611 | yes |
+| 3 | 51.60 | 10.58 | 0.77 | +0.000 | 137 | 16.3 | 565 | yes |
+| 4 | 45.24 | 5.58 | 0.56 | -0.080 | 75 | 19.7 | 690 | yes |
+| 5 | 39.57 | 5.33 | 0.63 | +0.000 | 135 | 22.2 | 726 | yes |
+| 6 | 37.13 | 4.73 | 0.61 | +0.000 | 138 | 26.7 | 852 | yes |
+| 7 | 31.65 | 4.87 | 0.67 | +0.000 | 170 | 28.6 | 944 | yes |
+| 8 | 29.26 | 5.03 | 0.59 | +0.080 | 128 | 27.1 | 817 | yes |
+| 9 | 27.66 | 5.83 | 0.60 | -0.080 | 144 | 31.5 | 961 | no |
+
+The load gate did not prevent the miss. Every stroke deeper than 0.12 m was
+within 0.70 L m, and the error still rose from 22.2 to 31.5 mm over cycles 5
+to 9.
+
+**What the cut-deadline error measures.** Over all 92 strokes of the four GPU
+jobs, the position error at the cut deadline follows the peak stick torque:
+error in mm = 0.0313 times torque in Nm, minus 0.28, correlation 0.955, RMS
+residual 1.84 mm, largest under-prediction 4.93 mm. The 30 mm limit
+corresponds to 966 Nm and 22 mm to 711 Nm. The stick's torque limit is
+1,500 Nm. No stroke saturated a joint or the hydraulics (largest saturation
+fraction 0.0). The two infeasible strokes had 961 and 975 Nm. So the deadline
+limit acts as a stick torque limit at about 64 % of the stick's capacity: the
+error is the controller's lag under load. Open question for the user: keep the
+30 mm limit and let the heuristic react to the measured stick torque, or
+change the limit.
 The gate rejects only lips deeper than 0.12 m and loads above 0.70 L m,
 with reason `load_at_depth`. The candidate's load is saved with the rejection.
 These observations motivate the gate. They do not prove that every admitted
