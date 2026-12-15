@@ -201,7 +201,7 @@ def test_rim_heap_does_not_raise_bite_reference_but_remains_in_clearance_profile
 
 
 @pytest.mark.parametrize("depth,bite,ladder", [(0., .075, [.075, .05, .03, .01]),
-    (.06, .046, [.046, .03, .01]), (.15, .017, [.017, .01])])
+    (.06, .046, [.046, .03, .01]), (.15, .017, [.017, .01, -.02, -.05])])
 def test_maximum_bite_tapers_with_ground_depth(depth, bite, ladder):
     config = load_config(DEEP)
     initial, masses = bed_particles(config, .02)
@@ -214,6 +214,44 @@ def test_maximum_bite_tapers_with_ground_depth(depth, bite, ladder):
     assert candidates[0][0]["bottom_z_m"] == pytest.approx(highest-bite)
     attempted_bites = sorted({round(highest-action["bottom_z_m"], 8) for action, _, _ in candidates}, reverse=True)
     assert attempted_bites == pytest.approx(ladder)
+
+
+def test_deep_guarded_ladder_offers_lips_above_median():
+    config = load_config(DEEP)
+    initial, masses = bed_particles(config, .02)
+    hole, flat = cylinder_fill(initial, initial, masses, config)
+    grid = flat["grid"]
+    y = grid["lo"][1]+(np.arange(grid["shape"][1])+.5)*grid["spacing"]
+    median = hole["target"]["surface_z_m"]-.16
+    height = np.broadcast_to(np.where(np.abs(y) > .11, median+.06, median), flat["final_surface"].shape)
+    fields = synthetic_floor(flat, hole, height)
+    candidates = heuristic.cylinder_actions(fields, hole["target"], config)
+    centred = [action for action, _, _ in candidates if abs(action["yaw_rad"]) < 1e-12]
+    first = centred[0]
+    lips = {action["bottom_z_m"] for action in centred
+            if (action["end_radius_m"], action["run_m"]) == (first["end_radius_m"], first["run_m"])}
+    assert first["bottom_z_m"] == pytest.approx(median+.06-.075)
+    assert hole["target"]["surface_z_m"]-first["bottom_z_m"] > .12
+    assert any(lip == pytest.approx(median+.02) for lip in lips)
+    assert any(lip == pytest.approx(median+.05) for lip in lips)
+
+
+def test_load_gate_rejects_heavy_deep_run_and_selects_light_retry(monkeypatch):
+    config = load_config(DEEP)
+    initial, masses = bed_particles(config, .02)
+    hole, flat = cylinder_fill(initial, initial, masses, config)
+    fields = synthetic_floor(flat, hole, np.full_like(flat["final_surface"], .10))
+    heavy = dict(yaw_rad=0., end_radius_m=.8, run_m=.26, bottom_z_m=.02)
+    light = dict(heavy, bottom_z_m=.09)
+    profile = np.array([[.3, .10], [1.9, .10]])
+    monkeypatch.setattr(heuristic, "next_actions", lambda *args: [(heavy, .10, profile), (light, .10, profile)])
+    chosen, rejected, reason = choose_stroke(fields, hole, config)
+    assert reason is None and chosen["action"] == light
+    assert chosen["predicted_cut_volume_m3"] > 0
+    assert hole["target"]["surface_z_m"]-light["bottom_z_m"] > .12
+    assert len(rejected) == 1 and rejected[0]["action"] == heavy
+    assert rejected[0]["reason"] == "load_at_depth"
+    assert rejected[0]["load_l_m"] > .70
 
 
 @pytest.mark.parametrize("angle", [27, 30, 34])

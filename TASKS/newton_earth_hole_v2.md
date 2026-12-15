@@ -226,7 +226,8 @@ Status: in progress. First GPU episodes done 2026-12-14 (Narval jobs 12358923 an
 but one cycle feasible, neither hole passed (5.39 % and about 8 to 12 % fill). The stroke choice
 was redesigned from the diagnosis (see the review history and `PROGRESS.md`). Review round 4
 cleared the shallow job and blocked the deep job on a missing load bound at depth. The shallow
-rerun is on the GPU. The deep rerun waits for the load gate.
+rerun passed on the GPU (Narval job 12373525): 7 feasible cycles, 1.74 % fill, 412 J per kg. The
+load gate for the deep hole is written and in review round 5, with the deep rerun on the GPU.
 
 Scope: the terrain-reading heuristic adapted to the cylinder-fit rule and the deeper cut range, run
 as full episodes.

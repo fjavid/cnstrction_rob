@@ -1,6 +1,6 @@
 {
   "extends": "heuristic_shallow.json",
-  "note": "Largest cylinder rerun with 100 cycles. The pit needs an estimated 213 to 287 kg including the slopes and enlarged floor. The required cycle count remains unverified. Use the same enlarged floor and robust bite reference as the shallow run. The provisional bite cap tapers from 75 mm at grade to 17 mm at 0.12 m median ground depth, based on 71 GPU strokes and five probes. Blunt lip. Do not move or resize the hole automatically.",
+  "note": "Largest cylinder rerun with 100 cycles. The pit needs an estimated 213 to 287 kg including the slopes and enlarged floor. The required cycle count remains unverified. Use the same enlarged floor and robust bite reference as the shallow run. The taper bounds the bite on flat floor sweeps, from 75 mm at grade to 17 mm at 0.12 m median ground depth. The fit behind it is weak. The load gate bounds strokes for cut-deadline control at depth: lips deeper than 0.12 m under grade require depth times soil litres at or below 0.70 L m. End radii 0.57 to 0.66 m were never executed on the GPU. Blunt lip. Do not move or resize the hole automatically.",
   "target": {"depth_m": 0.25, "footprint": {"size_m": [0.4, 0.4]}},
   "search": {"lip_above_bottom_m": [-0.04, 0.24]},
   "episode": {"maximum_cycles": 100}

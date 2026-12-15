@@ -788,6 +788,7 @@ Use the shallow 0.3 m by 0.10 m cylinder or deep 0.4 m by 0.25 m cylinder,
 centred at [0.1, 0] m, with the blunt lip. Budgets are 16 and 100 cycles.
 The deep pit needs an estimated 213 to 287 kg including slopes and the
 larger floor. The counts are provisional. No hole moves or shrinks itself.
+The user confirmed the lip range on 2026-12-14: "from 1 cm under the surface down to 4 cm below the bottom, each bite at most 75 mm".
 
 ```bash
 sbatch scripts/narval/heuristic_shallow.sbatch
@@ -812,8 +813,9 @@ About 75% came from the near heap, with 31 to 128 mm run-in. About 25% came
 from the bucket sides. The deep episode left an unfinished repose cone with
 33 to 34 degree lateral/far walls, 28 to 30 degree near walls and 27 degree
 loose toes. Late lips skimmed 75 mm above median ground. The reported
-cycle 60 missed its cut deadline at 35.2 mm against 30 mm; its state is not
-on this Mac. PROGRESS.md retains the source results and all fit rows.
+cycle 60 missed its cut deadline at 35.2 mm against 30 mm. All 60 deep
+ledgers and states are now on this Mac. PROGRESS.md records every executed
+stroke and the load check from job 12358924.
 
 The heuristic now works on the cylinder footprint swept 0.08 m toward the
 machine and dilated by 0.05 m, all at cylinder-bottom depth. Near margin is
@@ -832,41 +834,89 @@ ceiling and retry ladders retain their rules. A compact run also tries a
 0.26 m run extended behind it at the same near endpoint, so a narrow apron
 heap can build within the fixed curl template.
 
-The taper is `np.interp(depth, [0, 0.12], [0.075, 0.017])`. It gives 75,
-46 and 17 mm at 0, 60 and 120 mm median ground depth. The fit used 71 GPU
-strokes and five full-resolution CPU probes. With d and positive bite b in
-metres, predicted cut error in mm is
-`10.3053 + 16.5889*d + 31.4758*b + 1372.2165*d*b`. Nonnegative least squares
-keeps it monotone. Over observed depths through 0.272727 m, the 30 mm cap
-predicts 27.00 mm error; 17 mm predicts 21.73 mm. Keep D=0.12 and reduce B
-to 0.017 for the requested 22 mm forecast.
+The taper remains `np.interp(depth, [0, 0.12], [0.075, 0.017])`, with
+D = 0.12 m and B = 0.017 m. It bounds the bite on flat floor sweeps at 75,
+46 and 17 mm for 0, 60 and 120 mm median ground depth. The fit behind it
+is weak: 5.10 mm RMS error and 13.09 mm maximum underprediction. Median
+bite and cut error correlate at 0.34 over the first 71 GPU strokes. Cycle
+60 failed with its lip 28.93 mm above median ground. End radii 0.57 to
+0.66 m were never executed on the GPU.
 
-This forecast has 5.10 mm RMS error and underpredicts one observation by
-13.09 mm. Only three GPU strokes bit below median ground. The five probe
-rows use measured pit-floor medians because run medians were not saved.
-The forecast is not an 8 mm safety guarantee. The GPU rerun must check it.
+The load gate supplies the empirical bound for cut-deadline control at
+depth. For lips deeper than 0.12 m under the original grade, reject loads
+above 0.70 L m with reason `load_at_depth`. Load is depth in metres times
+soil litres above the plate underside, across the outer bucket width,
+from end radius minus 0.05 m to the level-run start. The top is the larger
+of final_surface and bottom plus cylinder_occupied_height. It includes
+heaps above grade. The check covers all 60 deep and 16 shallow cycles.
+All 42 feasible deep strokes past 0.12 m are at or below 0.698389 L m.
+The failed stroke is 1.270564 L m at 35.212 mm error. Keep 0.70 L m,
+which leaves 0.570564 L m below the failure. No shallow stroke crosses
+0.12 m. PROGRESS.md contains the full load table.
 
-Offline choices from eight saved post-cycle states are below. Positive lip
-offsets mean above the reference. Volumes cover the enlarged floor, not
-removed payload. No simulation was run for this table.
+When the taper or 75 mm guard sets a lip deeper than 0.12 m, the ladder
+also tries lips 20 and 50 mm above median ground. Existing lower rungs
+remain. The floor, ceiling, entry, plate and motion gates still apply.
+A GPU rerun must check whether admitted strokes meet the 30 mm deadline.
 
-| Saved state after cycle | Yaw (rad) | End radius (m) | Run (m) | Lip above bottom (mm) | Lip above median (mm) | Predicted cut (L) | Built | Rejections T/A/E/P |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| shallow 5 | +0.0620 | 0.61 | 0.26 | +25.00 | +42.22 | 3.082 | 88 | 260/0/43/2 |
-| shallow 8 | -0.0620 | 0.61 | 0.26 | +25.00 | +60.04 | 2.762 | 80 | 261/0/37/0 |
-| shallow 12 | -0.0000 | 0.62 | 0.26 | +17.66 | +74.48 | 2.376 | 78 | 261/0/33/1 |
-| shallow 16 | -0.0000 | 0.62 | 0.26 | +9.67 | +68.52 | 2.211 | 85 | 295/0/30/2 |
-| deep 20 | +0.0804 | 0.58 | 0.26 | +170.79 | -8.18 | 2.416 | 81 | 205/56/22/0 |
-| deep 41 | +0.0000 | 0.59 | 0.26 | +123.83 | +85.30 | 2.114 | 61 | 194/80/22/1 |
-| deep 50 | -0.0804 | 0.60 | 0.26 | +91.69 | +79.80 | 2.268 | 46 | 277/39/22/1 |
-| deep 55 | +0.0000 | 0.59 | 0.25 | +93.57 | +110.55 | 2.213 | 46 | 305/37/22/1 |
+Each saved-state row uses the preceding cycle's yaw as the starting yaw.
+All nine cylinder fills recompute within 1e-12 of their ledgers. Every chosen
+reference builds and passes the unchanged entry, plate, outline and motion
+gates. All runs are 0.26 m long. These are offline geometric predictions,
+not payloads, measured cylinder removal or executed deadline results.
 
-T/A/E/P count transmission, axis-distance, entry and plate rejections.
-Other rejection counts are zero. All eight choices built. The shallow runs
-end at 0.61 to 0.62 m. Two deep choices are yawed. Late deep lips remain
-79.80 to 110.55 mm above median ground, rather than sweeping the bottom.
-The outer percentile guard controls all eight selected lips. The rule
-still has a skimming risk on this saved terrain.
+| Saved state | Yaw (rad) | End radius (m) | Lip under grade (mm) | Load (L m) | Predicted cut (L) | Cylinder cut (L) | Cylinder share (%) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| shallow 5 | +0.0620 | 0.61 | 75.00 | 0.557334 | 3.082 | 0.4250 | 13.79 |
+| shallow 8 | -0.0620 | 0.61 | 75.00 | 0.502977 | 2.762 | 0.5010 | 18.14 |
+| shallow 12 | -0.0000 | 0.62 | 82.34 | 0.516257 | 2.376 | 0.3664 | 15.43 |
+| shallow 16 | -0.0000 | 0.62 | 90.33 | 0.589897 | 2.211 | 0.3049 | 13.79 |
+| deep 20 | +0.0804 | 0.58 | 79.21 | 0.414491 | 2.416 | 0.0764 | 3.16 |
+| deep 41 | +0.0000 | 0.59 | 126.17 | 0.560480 | 2.114 | 0.0997 | 4.71 |
+| deep 50 | +0.0804 | 0.57 | 126.71 | 0.587784 | 1.712 | 0.0024 | 0.14 |
+| deep 55 | +0.0000 | 0.65 | 191.71 | 0.694466 | 1.661 | 0.2702 | 16.27 |
+| deep 60 | -0.0804 | 0.57 | 141.14 | 0.648883 | 1.748 | 0.0102 | 0.58 |
+
+The four shallow choices match HEAD `c579a98` exactly in action, entry,
+score and every reference array. Their lips are only 75.00 to 90.33 mm
+under grade. Deeper alternatives are now load-gated, so build counts change
+from 88/80/78/85 to 86/76/72/78. Load rejections are 30/60/74/94.
+Deep states 20 and 41 also keep their choices. HEAD loads for states 41,
+55 and 60 were 0.560480, 0.716293 and 1.235344 L m. State 60's HEAD lip
+was 212.964 mm under grade with 5.800722 L above the plate underside.
+
+The gate alone on state 60 chooses 0.802 L of floor coverage with only
+0.002 L inside the cylinder. With the new rungs it chooses 1.748 L, including
+0.0102 L of cylinder soil, at 0.648883 L m. The lip is 20 mm above median
+ground. It remains mainly an apron cut. State 50 is also mainly apron work.
+The repair bounds load; it has not established that these choices finish
+the deep cylinder.
+
+The reviewer's `laidback.py` variant lowers the near apron to the documented
+reach envelope. Its second variant then relaxes the surface to 30 degrees.
+The same edits were applied to saved states 41, 55 and 60, with starting
+yaw zero as in that script. No particles were simulated or saved back.
+
+Envelope only:
+
+| Saved state | Yaw (rad) | End radius (m) | Lip under grade (mm) | Load (L m) | Predicted cut (L) | Cylinder cut (L) | Cylinder share (%) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| deep 41 | +0.0804 | 0.71 | 210.69 | 0.672004 | 2.017 | 1.5213 | 75.41 |
+| deep 55 | +0.1609 | 0.76 | 189.41 | 0.610563 | 1.395 | 0.3216 | 23.06 |
+| deep 60 | +0.0000 | 0.68 | 228.76 | 0.689297 | 2.057 | 1.8260 | 88.78 |
+
+Envelope followed by 30 degree relaxation:
+
+| Saved state | Yaw (rad) | End radius (m) | Lip under grade (mm) | Load (L m) | Predicted cut (L) | Cylinder cut (L) | Cylinder share (%) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| deep 41 | +0.1609 | 0.70 | 180.04 | 0.632251 | 2.022 | 0.5828 | 28.82 |
+| deep 55 | -0.1609 | 0.71 | 174.90 | 0.391479 | 1.124 | 0.1952 | 17.36 |
+| deep 60 | +0.1609 | 0.70 | 172.31 | 0.360561 | 1.069 | 0.1669 | 15.61 |
+
+All six variants retain cylinder cuts under the load gate. State 60 covers
+1.826 L of cylinder soil before relaxation and 0.167 L after it. These
+synthetic terrain edits test available choices, not the terrain an episode
+will actually leave.
 
 The reach analysis puts a 0.26 m run's inner end at 0.46 m at grade, 0.57 m
 at 0.10 m depth and 0.66 m at 0.24 m depth. Yaw does not improve this entry
@@ -905,8 +955,28 @@ the estimates. Keep 4500 s for CPU tests and 600 s for report/margin.
 Totals are 9900 s (02:45:00) and 32700 s (09:05:00). Each job uses one A100,
 12 CPUs and 60 GB RAM. These revised caps still need a measured rerun.
 
-Local scripts, taper rows, fit, offline choices and validation artifacts live
-under
+The load gate repair passed all 56 heuristic tests in 1029.46 s. Both new
+regressions fail against HEAD `c579a98`. All 64 first-study compatibility
+cases match HEAD exactly. The four shallow rechoices retain their actions,
+entries, scores and reference arrays. Every chosen deep lip past 0.12 m
+meets the load gate. `git diff --check` passes.
+
+The full seven-file pytest command in `heuristic_shallow.sbatch` returned
+126 passed, 3 deselected and 1 known HEAD failure in 1681.75 s. It exits 1.
+The failure at `tests/test_earth_hole_robot.py:166` is the actuator energy
+sum: 2.50349785e-7 J absolute error, or 3.08270496e-9 relative, against 1e-9.
+The isolated HEAD test reproduces it in 5.65 s. Those sources and the
+acceptance tolerance are unchanged. No new test failure was introduced.
+
+The repair's scripts, load rows, rechoices and test logs are under
+`/private/tmp/claude-501/-Users-farhad-work-personal-cnstrction-rob/12ca5789-bd36-4f6c-99e4-72e513010395/scratchpad/codex/b5_fix4/`.
+No full-resolution simulation ran. No remote machine was contacted or
+package installed. Only the seven allowed files changed. The GPU still
+must verify deadlines, physical validity, cylinder clearance and timing.
+The running shallow GPU job uses HEAD and is unaffected by these local edits.
+
+The following validation predates the load gate repair. Its scripts, taper
+rows, fit, offline choices and artifacts live under
 `/private/tmp/claude-501/-Users-farhad-work-personal-cnstrction-rob/12ca5789-bd36-4f6c-99e4-72e513010395/scratchpad/codex/b5_fix3/`.
 The CPU runner changes only the CUDA assertion in memory. All other
 assertions remain enabled. The coarse shallow episode uses:

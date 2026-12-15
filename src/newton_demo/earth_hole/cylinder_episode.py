@@ -17,6 +17,11 @@ from .metrics import cylinder_fill
 
 ENERGY_KIND = "quasi-static estimate, not measured consumption"
 TEMPLATE_LIMIT = "reach limit of the stroke template; not a soil result"
+# Job 12358924: all 42 feasible strokes with lips deeper than 0.12 m had
+# load <= 0.70 L m; the stroke that missed its cut deadline had 1.27 L m.
+LOAD_AT_DEPTH_MIN_M = .12
+LOAD_AT_DEPTH_MAX = .70  # lip depth [m] times soil above the plate underside [L]
+LOAD_FORWARD_MARGIN_M = .05
 
 
 def rejection_counts(rejected):
@@ -88,6 +93,11 @@ def choose_stroke(fields, hole, config, yaw=0.):
     weights = heuristic.cylinder_floor_weights(grid, hole["target"], config)
     work = weights*remaining
     soil_top = hole["target"]["bottom_z_m"]+remaining
+    load_top = np.maximum(fields["final_surface"],
+                          hole["target"]["bottom_z_m"]+fields["cylinder_occupied_height"])
+    arm = config["excavator"]
+    outer = dict(config, excavator=dict(arm, bucket_size_m=[arm["bucket_size_m"][0],
+                arm["bucket_size_m"][1]+2*arm["wall_thickness_m"], arm["bucket_size_m"][2]]))
     built, best = set(), None
     useful = bool((work > 0).any())
     for action, top, profile in candidates:
@@ -102,6 +112,16 @@ def choose_stroke(fields, hole, config, yaw=0.):
         if volume <= 0:
             rejected.append({**attempt, "reason": "no_predicted_removal"})
             continue
+        lip_depth = hole["target"]["surface_z_m"]-action["bottom_z_m"]
+        if lip_depth > LOAD_AT_DEPTH_MIN_M:
+            outer_band, _ = heuristic.strip(strips, action["yaw_rad"], outer)
+            swath = (outer_band & (along >= action["end_radius_m"]-LOAD_FORWARD_MARGIN_M)
+                     & (along <= action["end_radius_m"]+action["run_m"]))
+            underside = action["bottom_z_m"]-arm["wall_thickness_m"]
+            litres = float(np.maximum(load_top[swath]-underside, 0).sum()*grid["spacing"]**2*1000)
+            if lip_depth*litres > LOAD_AT_DEPTH_MAX:
+                rejected.append({**attempt, "reason": "load_at_depth", "load_l_m": lip_depth*litres})
+                continue
         if action["bottom_z_m"] > hole["target"]["bottom_z_m"]+config["search"]["lip_above_bottom_m"][1]+1e-12:
             rejected.append({**attempt, "reason": "lip_above_search_ceiling"})
             continue

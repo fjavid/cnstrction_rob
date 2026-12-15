@@ -108,10 +108,10 @@ def next_actions(fields, target, config):
     return candidates
 
 
-# Provisional monotone fit to 71 GPU strokes and five full-resolution probes
-# (PROGRESS.md, Batch 5). At the observed depths, the 30 mm deep cap predicts
-# 27.00 mm cut-deadline error; 17 mm predicts 21.73 mm, below the 22 mm target.
-# The fit has 5.10 mm RMS error. Only the GPU rerun can qualify feasibility.
+# The taper bounds bites on flat floor sweeps. Its fit to 71 GPU strokes and
+# five probes is weak (5.10 mm RMS error), not a cut-deadline error bound.
+# cylinder_episode's load gate limits strokes at depth. End radii 0.57 to
+# 0.66 m were never executed on the GPU. A GPU rerun must qualify feasibility.
 DEEP_BITE_REFERENCE_DEPTH_M = .12
 DEEP_BITE_MAX_M = .017
 
@@ -211,11 +211,19 @@ def cylinder_actions(fields, target, config):
                 largest_bite = float(np.interp(depth, [0., DEEP_BITE_REFERENCE_DEPTH_M],
                                               [LIP_DEPTH_MAX_M, DEEP_BITE_MAX_M]))
                 bites = [largest_bite, *(bite for bite in (.05, .03, .01) if bite < largest_bite)]
+                bounded_lip = max(ground-largest_bite, shoulder-LIP_DEPTH_MAX_M)
+                if bounded_lip >= lower and target["surface_z_m"]-bounded_lip > DEEP_BITE_REFERENCE_DEPTH_M:
+                    # Lighter runs can meet the load gate even when the lip
+                    # already rides above median ground under the 75 mm guard.
+                    bites.extend((-.02, -.05))
                 for bite in bites:
                     lip = max(ground-bite, shoulder-LIP_DEPTH_MAX_M, lower)
                     action = dict(zip(ACTION, [yaw, end, run, lip]))
                     top0 = entry_top(profile, start, lip)
-                    for top in np.arange(top0, lip-.05, -.02):
+                    entries = np.arange(top0, lip-.05, -.02)
+                    if bite < 0 and not len(entries):
+                        entries = [top0]  # still try a lip above all the entry ground
+                    for top in entries:
                         key = (*action.values(), float(top))
                         if key in seen:
                             continue
