@@ -28,10 +28,76 @@ def terrain():
     return config, initial, masses, hole, fields
 
 
+def test_floor_region_has_near_lateral_and_far_margins(terrain):
+    config, _, _, hole, _ = terrain
+    # Scene centre (0.1, 0), swing axis (-0.8, 0), radius 0.15.
+    # Cell centres lie on the four exact boundaries of the enlarged floor.
+    grid = {"lo": np.array([-.2005, -.2205, 0.]), "spacing": .001, "shape": (522, 442, 1)}
+    weights = heuristic.cylinder_floor_weights(grid, hole["target"], config)
+    assert weights[20, 220] == pytest.approx(.5)   # near x=-0.18, 0.13 beyond -0.05
+    assert weights[500, 220] == pytest.approx(.5)  # far x=0.30, 0.05 beyond 0.25
+    assert weights[300, 20] == pytest.approx(.5)   # lateral y=-0.20
+    assert weights[300, 420] == pytest.approx(.5)  # lateral y=+0.20
+    assert weights[10, 220] == weights[510, 220] == 0
+    assert weights[30, 220] == weights[490, 220] == 1
+    # The sweep makes a capsule with a straight lateral edge between its centres.
+    assert weights[260, 420] == pytest.approx(.5)
+
+
+def synthetic_floor(flat, hole, height):
+    fields = dict(flat, final_surface=height)
+    fields["cylinder_surface_height"] = np.clip(height-hole["target"]["bottom_z_m"], 0, hole["target"]["depth_m"])
+    fields["cylinder_occupied_height"] = fields["cylinder_surface_height"].copy()
+    return fields
+
+
+def test_clean_cylinder_with_near_heap_selects_apron_run(terrain):
+    config, _, _, hole, flat = terrain
+    grid = flat["grid"]
+    x, y = [grid["lo"][a]+(np.arange(grid["shape"][a])+.5)*grid["spacing"] for a in (0, 1)]
+    heap = (x[:, None] >= -.18) & (x[:, None] < -.07) & (np.abs(y[None, :]) <= .10)
+    bottom = hole["target"]["bottom_z_m"]
+    fields = synthetic_floor(flat, hole, np.where(heap, bottom+.06, bottom-.02))
+    assert not (fields["footprint_weights"]*fields["cylinder_surface_height"]).any()
+    chosen, _, reason = choose_stroke(fields, hole, config)
+    assert reason is None
+    near = .9-.15
+    assert chosen["action"]["end_radius_m"] < near-.10
+    assert chosen["predicted_cut_volume_m3"] > 0
+    assert_bounded_choice(chosen, fields, hole, config)
+
+
+def test_lateral_ledges_choose_yawed_stroke_below_ledge(terrain):
+    config, _, _, hole, flat = terrain
+    grid = flat["grid"]
+    y = grid["lo"][1]+(np.arange(grid["shape"][1])+.5)*grid["spacing"]
+    bottom = hole["target"]["bottom_z_m"]
+    height = np.broadcast_to(np.where(np.abs(y) <= .15, bottom-.02, bottom+.08), flat["final_surface"].shape).copy()
+    fields = synthetic_floor(flat, hole, height)
+    chosen, _, reason = choose_stroke(fields, hole, config)
+    assert reason is None
+    assert abs(chosen["action"]["yaw_rad"]) > .05
+    assert chosen["action"]["bottom_z_m"] < bottom+.08
+    assert_bounded_choice(chosen, fields, hole, config)
+
+
+def test_bite_reference_ignores_one_outlier_and_clips_grade():
+    surface = np.full((10, 12), .10)
+    wide = np.ones(surface.shape, dtype=bool)
+    interior = wide.copy()
+    interior[:, [0, -1]] = False
+    expected = heuristic.cylinder_bite_ground(surface, interior, wide, .25)
+    surface[4, 5] = .24
+    assert heuristic.cylinder_bite_ground(surface, interior, wide, .25) == expected
+    surface[:, :3] = .40
+    median, shoulder = heuristic.cylinder_bite_ground(surface, interior, wide, .25)
+    assert median == .10 and shoulder == .25
+
+
 def test_choices_follow_untouched_half_dug_empty_and_unreachable_cylinders(terrain):
     config, initial, masses, hole, fields = terrain
     first, _, reason = choose_stroke(fields, hole, config)
-    assert reason is None and first["action"]["end_radius_m"] >= .78
+    assert reason is None and first["action"]["end_radius_m"] >= .65
     centre = config["target"]["footprint"]["center_xy_m"]
     radius = np.linalg.norm(initial[:, :2]-centre, axis=1)
     cleared = (radius <= .18) & (initial[:, 2] > hole["target"]["bottom_z_m"]-.025)
@@ -42,7 +108,11 @@ def test_choices_follow_untouched_half_dug_empty_and_unreachable_cylinders(terra
     assert second["action"]["end_radius_m"] < first["action"]["end_radius_m"]
     empty, empty_fields = cylinder_fill(initial, initial, masses, config, cleared)
     assert empty["passed"] and stop_reason(empty, True, 2, 8) == "hole_passes"
-    assert heuristic.next_actions(empty_fields, empty["target"], config) == []
+    # Passing belongs to the true cylinder, even while the apron has work.
+    assert heuristic.next_actions(empty_fields, empty["target"], config)
+    fully_dug = dict(empty_fields, cylinder_surface_height=np.zeros_like(fields["final_surface"]),
+                     cylinder_occupied_height=np.zeros_like(fields["final_surface"]))
+    assert heuristic.next_actions(fully_dug, empty["target"], config) == []
     unreachable = copy.deepcopy(config)
     unreachable["target"]["footprint"]["center_xy_m"] = [.9, 0.]
     outside, outside_fields = cylinder_fill(initial, initial, masses, unreachable)
@@ -81,9 +151,11 @@ def assert_bounded_choice(chosen, fields, hole, config):
     band, along = heuristic.strip({"weights": {"x": x, "y": y}}, action["yaw_rad"], wide)
     run = band & (along >= action["end_radius_m"]) & (along <= action["end_radius_m"]+action["run_m"])
     grade = hole["target"]["surface_z_m"]
-    highest = np.minimum(fields["final_surface"][run], grade).max()
-    bound = np.interp(grade-highest, [0., .12], [.075, .030])
-    assert action["bottom_z_m"] >= highest-bound-1e-12
+    interior, _ = heuristic.strip({"weights": {"x": x, "y": y}}, action["yaw_rad"], config)
+    ground, shoulder = heuristic.cylinder_bite_ground(fields["final_surface"], run & interior, run, grade)
+    bound = np.interp(grade-ground, [0., heuristic.DEEP_BITE_REFERENCE_DEPTH_M], [.075, heuristic.DEEP_BITE_MAX_M])
+    assert action["bottom_z_m"] >= ground-bound-1e-12
+    assert action["bottom_z_m"] >= shoulder-.075-1e-12
     assert hole["target"]["bottom_z_m"]-.04-1e-12 <= action["bottom_z_m"]
     assert action["bottom_z_m"] <= hole["target"]["bottom_z_m"]+config["search"]["lip_above_bottom_m"][1]+1e-12
     reference = chosen["reference"]
@@ -129,7 +201,7 @@ def test_rim_heap_does_not_raise_bite_reference_but_remains_in_clearance_profile
 
 
 @pytest.mark.parametrize("depth,bite,ladder", [(0., .075, [.075, .05, .03, .01]),
-    (.06, .0525, [.0525, .05, .03, .01]), (.15, .030, [.03, .01])])
+    (.06, .046, [.046, .03, .01]), (.15, .017, [.017, .01])])
 def test_maximum_bite_tapers_with_ground_depth(depth, bite, ladder):
     config = load_config(DEEP)
     initial, masses = bed_particles(config, .02)
@@ -227,14 +299,15 @@ def test_choice_compares_covered_volume_instead_of_returning_first_build(terrain
     chosen, _, reason = choose_stroke(fields, hole, config)
     assert reason is None and chosen["action"] == large
     assert chosen["built_candidates"] == 2
-    # Only the height inside the cylinder counts, even with a heap above it.
+    # Work extends across the enlarged floor, clipped vertically at grade.
     grid = fields["grid"]
     x = grid["lo"][0]+(np.arange(grid["shape"][0])+.5)*grid["spacing"]
     y = grid["lo"][1]+(np.arange(grid["shape"][1])+.5)*grid["spacing"]
     radius = x-config["excavator"]["swing_axis_xy_m"][0]
     covered = (radius[:, None] >= .78) & (radius[:, None] <= 1.03) & (np.abs(y[None, :]) <= .125)
     cut_height = min(.10, .075+config["excavator"]["wall_thickness_m"]-heap)
-    expected = float(fields["footprint_weights"][covered].sum()*cut_height*grid["spacing"]**2)
+    weights = heuristic.cylinder_floor_weights(grid, hole["target"], config)
+    expected = float(weights[covered].sum()*cut_height*grid["spacing"]**2)
     assert chosen["predicted_cut_volume_m3"] == pytest.approx(expected)
 
 
@@ -291,18 +364,22 @@ def test_stop_interpretation_uses_rejection_mix_and_executed_failures():
     for gate in ("lip_above_search_ceiling", "no_predicted_removal"):
         text = stop_interpretation("no_feasible_stroke", {gate: 99, "reach": 1})
         assert gate in text and "reach limit" not in text
-    cycle = {"feasible": False, "motion": {"dig": {"failure_reasons": ["deadline_missed"]}, "rests": []},
+    cycle = {"feasible": False, "valid_physics": True,
+             "motion": {"dig": {"failure_reasons": ["deadline_missed"]}, "rests": []},
              "soil_checks": {"dig": {"invalid_reasons": []}, "rests": []},
              "actual_clearance": {"clear": True}}
     assert stop_interpretation("cycle_failed", {}, cycle) == (
         "the executed stroke was infeasible: deadline_missed; "
         "a limit of the heuristic's stroke on this machine, not a soil result")
     cycle["feasible"] = True
+    cycle["valid_physics"] = False
     cycle["motion"]["dig"]["failure_reasons"] = []
     cycle["soil_checks"]["dig"]["invalid_reasons"] = ["bucket_wall_passage"]
     assert stop_interpretation("cycle_failed", {}, cycle) == (
         "the executed stroke was physically invalid: bucket_wall_passage; "
-        "a limit of the heuristic's stroke on this machine, not a soil result")
+        "a simulation validity failure, not a soil result")
+    cycle["feasible"] = False
+    assert "a simulation validity failure, not a soil result" in stop_interpretation("cycle_failed", {}, cycle)
     for reason in ("soil_not_settled", "hole_passes", "no_soil_removed", "cycle_budget",
                    "no_removable_soil", "partial_saved_cycles"):
         assert stop_interpretation(reason, {})

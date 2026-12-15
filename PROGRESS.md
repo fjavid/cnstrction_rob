@@ -3546,6 +3546,360 @@ the session scratch folder `diag_shallow/`, not in the repo):
   heap out. Without the heap the reading would be about 1.35 %, so the margin
   under 2 % is thin (the side slough alone is 0.7 to 1.3 % per stroke).
 
+**GPU result, deep hole, 2026-12-14 (Narval job 12358924, one A100, 3 h 31 min,
+exit 1, commit `47dff34`).** Hole 0.4 m by 0.25 m, blunt lip, one world,
+547,200 particles, captured graph. The 121 CPU tests passed on Narval in
+3,146 s. Outputs are in `results/earth_hole_v2/heuristic_deep_12358924/`. The
+exit code 1 is the episode's own: its last cycle was infeasible.
+
+The hole did not pass. Cycles 1 to 59 are feasible with valid physics. Cycle
+60, the last of the budget, missed the cut deadline (35.2 mm against 30 mm),
+so the stop reason is `cycle_failed`. Fill was 8.34 % after cycle 59 and had
+stayed between 8 and 12 % since cycle 41.
+
+| Cycle | Fill after (%) | Removed (kg) | Removed in total (kg) | Largest tracking error (mm) | Error at cut deadline (mm) | Feasible |
+| ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | 75.20 | 7.22 | 7.2 | 28.3 | 12.8 | yes |
+| 5 | 48.71 | 4.88 | 29.7 | 15.5 | 14.3 | yes |
+| 10 | 36.00 | 2.02 | 45.1 | 14.8 | 13.9 | yes |
+| 20 | 27.23 | 2.05 | 67.1 | 16.6 | 16.4 | yes |
+| 30 | 22.14 | 2.83 | 83.6 | 27.9 | 25.4 | yes |
+| 41 | 11.98 | 0.54 | 104.3 | 9.1 | 8.5 | yes |
+| 50 | 10.34 | 1.41 | 117.6 | 19.2 | 18.6 | yes |
+| 55 | 9.08 | 2.12 | 126.0 | 18.9 | 16.9 | yes |
+| 59 | 8.34 | 2.26 | 133.3 | 22.2 | 20.9 | yes |
+| 60 | 10.46 | 3.78 | 137.1 | 35.6 | 35.2 | no |
+
+Total removed 137.1 kg, against about 50 kg of soil in the cylinder at the
+start. Estimated energy 1111 J per kg removed (quasi-static estimate). The
+lowered ground runs 0.369 m beyond the cylinder. On the machine side it
+runs 0.26 m out and stays 0.14 m clear of the wall. At least
+0.178 m of soil stays under the bucket's path. Wall time was about 115 s
+per cycle with recording and stroke choice.
+
+Diagnosis from the saved particles of cycles 1 to 55 (analysis only, scripts in
+the session scratch folders `diag_deep/` and `feasibility/`, not in the repo):
+
+- The residual is the toe of an unfinished repose cone, not a heap pushed by
+  the lip. Dense walls rest at 33 to 34 degrees (lateral and far) and 28 to 30
+  degrees (near). The cylinder is clear only when the cone's crest is 0.57 to
+  0.67 m from the axis. At cycle 55 it is 0.42 m out on the near side, 0.42 to
+  0.44 m laterally and 0.56 m on the far side.
+- The supported floor reached the bottom plane around cycle 41. After that the
+  episode recycled slough: 21.7 kg removed over cycles 42 to 55 lowered the
+  cylinder's content by 0.91 L.
+- The lateral walls were never worked. The centre stroke won the score by a
+  factor of 5 or more. For yawed strips the bite reference was a ledge cell,
+  so their lips sat above the soil.
+- In 13 of 15 late strokes the bite reference was one ledge cell, 68 to 172 mm
+  above the run's median ground. The lip rode a median 75 mm above that ground.
+- Reach is not the limit. A level run at bottom height builds down to end
+  radius 0.65 to 0.67 m, and the hole's near edge is at 0.70 m. No hole of the
+  approved range is out of reach. Depths of 0.15 m and more are marginal on the
+  near side (predicted residual under 1 %).
+- The finished pit holds 213 to 287 kg. At the 2.3 kg per stroke of this
+  episode, 60 cycles could not be enough.
+- A finished cone at 29 degrees meets the machine-side wall for every 0.25 m
+  hole at the current centre (swing radius 0.90 m). A centre at 0.95 m is the
+  best position for the deepest holes. Open question for the user.
+
+#### Redesign after the first two GPU episodes
+
+This change follows the saved shallow and deep particles and the local
+`diag_shallow/`, `diag_deep/` and `feasibility/` analyses. The shallow cut
+briefly left 0.4 to 0.9% fill. Curl then returned 200 to 300 mL. About 75%
+came from the heap ahead of the lip and 25% from beside the side walls.
+The heap moved 31 to 128 mm toward the cylinder axis. Ending only 10 mm
+outside the near edge did not keep it out.
+
+The deep run left an unfinished repose cone. Dense lateral and far walls
+stood at 33 to 34 degrees, near walls at 28 to 30 degrees and loose toes at
+27 degrees. The centre strip won the old score by a factor of five or more.
+In cycles 41 to 55, 9509 of 9873 rejections were `no_predicted_removal`.
+In 13 of those 15 strokes, one outer ledge cell raised the reference 68 to
+172 mm above median ground. The median lip stood 75 mm above median ground.
+Loads after cycle 10 were usually 0.5 to 3 kg. Fill stayed around 8 to 12%.
+
+Cycle 60 is not on this Mac. The user supplied its ledger numbers: end radius
+0.72 m, run 0.26 m, lip z 0.008 m, bottom 0.003 m and grade 0.253 m.
+Predicted cut was 1.11 L, removal 3.78 kg and cut-deadline error 35.2 mm
+against 30 mm. Peak swing, boom, stick and bucket torques were 29, 672, 975
+and 226 Nm. This point is reported, but excluded from the fit because its
+pre-stroke terrain is unavailable.
+
+`heuristic.cylinder_floor_weights` sweeps the cylinder footprint 0.08 m
+toward the swing axis, then dilates it by 0.05 m. The two distances are
+module constants. They give 0.13 m of near margin and 0.05 m of lateral and
+far margin at the cylinder bottom. The source is the 31 to 128 mm heap
+run-in and the 15 to 35 mm dense toe tolerance for a 2% reading. For the
+shallow hole the centreline floor runs from swing radius 0.62 to 1.10 m.
+For the deep hole it runs from 0.57 to 1.15 m. Slopes outside are left to
+slough. They are not scored as work.
+
+Yaw ranking, run construction and `cylinder_episode.choose_stroke` now use
+this enlarged floor. Its weight is one in the interior with fractional edge
+cells. The score is `dx² sum(w * min(h, max(bottom + h - lip + plate, 0)))`
+over the interior strip and level run. Here `h` is the larger supported and
+occupied height above bottom, clipped at grade. `cylinder_fill` already
+returns both heights on the whole grid before footprint weighting. No
+particle regridding or metric changes were needed. Every reported fill and
+the pass rule still use the true cylinder.
+
+The bite and taper depth now use the median clipped ground over the run's
+interior width. The lip also stays at most 75 mm below the clipped wide-band
+90th percentile. Actual heaps remain in the entry and plate profiles. The
+10 mm entry clearance, 5 mm plate gate, bottom minus 40 mm floor, search
+ceiling and entry/bite retry ladders retain their rules. A narrow heap can
+produce a short run that cannot curl near the machine. Such runs also try
+0.26 m, extended behind the heap with the same near endpoint. This is the
+only additional run fallback. The near-heap test needs it.
+
+The reach analysis found minimum end radii of 0.46 m at grade, 0.57 m at
+0.10 m depth and 0.66 m at 0.24 m depth for 0.26 m runs. The entry's
+transmission gate sets that limit. Yaw does not change the envelope. A
+bottom-level deep run can reach 0.65 to 0.67 m in an ideal pit, and the far
+toe can be held at 1.14 m or more. The deep floor's 0.57 m near goal may
+therefore remain unreachable at bottom height. No gate was weakened.
+
+The episode stop rules are unchanged. Physical invalidity now reads
+"a simulation validity failure, not a soil result". Motion infeasibility
+keeps its separate interpretation. No hole is moved or resized.
+
+#### Taper evidence and decision
+
+All 71 local GPU strokes are below, followed by the five CPU probes.
+GPU ground is the median over the bucket's interior width and level run in
+the state before that stroke, clipped at original grade. Depth is grade
+minus that median. Signed bite is median minus lip, so a negative bite
+means the lip was above median ground. The cut error comes from
+`motion.dig.arrival`, phase `cut`. Peak tracking is
+`motion.dig.maximum_tracking_error_m`.
+
+The probe files save the measured median pit floor, not the pre-stroke
+particle state or the run's median. Their rows use that floor as a proxy and
+show its measured depth. Their nominal pit depths are in the row labels.
+The round 2 measurements round to 51.3 mm bite / 31.87 mm cut error at
+0.15 m and 28.9 mm / 22.37 mm at 0.20 m. The three later probes are in
+`codex/b5_fix2/`. This difference in ground reference limits the fit.
+
+| Source and cycle/pit | Ground depth (mm) | Signed bite (mm) | Cut deadline (mm) | Peak tracking (mm) |
+| --- | ---: | ---: | ---: | ---: |
+| shallow 1 | 0.00 | +75.00 | 12.88 | 26.24 |
+| shallow 2 | 119.88 | -44.88 | 13.41 | 16.71 |
+| shallow 3 | 126.18 | -51.18 | 12.75 | 15.71 |
+| shallow 4 | 131.23 | -56.23 | 11.56 | 14.20 |
+| shallow 5 | 131.75 | -56.75 | 10.54 | 13.70 |
+| shallow 6 | 132.11 | -44.10 | 12.87 | 15.01 |
+| shallow 7 | 138.58 | -55.02 | 10.41 | 12.53 |
+| shallow 8 | 139.33 | -44.23 | 12.79 | 14.84 |
+| shallow 9 | 146.58 | -52.47 | 10.63 | 13.42 |
+| shallow 10 | 148.08 | -49.90 | 11.18 | 13.83 |
+| shallow 11 | 150.49 | -52.78 | 11.02 | 12.48 |
+| shallow 12 | 153.97 | -55.51 | 9.72 | 10.92 |
+| shallow 13 | 152.56 | -68.65 | 9.21 | 11.69 |
+| shallow 14 | 155.43 | -51.60 | 11.50 | 12.89 |
+| shallow 15 | 154.12 | -35.01 | 18.42 | 19.23 |
+| shallow 16 | 169.23 | -69.68 | 8.62 | 9.47 |
+| deep 1 | 0.00 | +75.00 | 12.76 | 28.34 |
+| deep 2 | 13.88 | +61.12 | 13.39 | 19.09 |
+| deep 3 | 128.47 | -7.51 | 18.26 | 22.20 |
+| deep 4 | 95.98 | -20.98 | 14.44 | 18.74 |
+| deep 5 | 126.65 | -51.65 | 14.28 | 15.50 |
+| deep 6 | 139.02 | -19.46 | 15.34 | 18.41 |
+| deep 7 | 127.39 | -52.39 | 12.59 | 15.77 |
+| deep 8 | 170.01 | -85.23 | 12.63 | 12.96 |
+| deep 9 | 169.13 | -23.04 | 22.30 | 24.12 |
+| deep 10 | 186.02 | -92.61 | 13.87 | 14.76 |
+| deep 11 | 190.22 | -43.64 | 19.74 | 20.94 |
+| deep 12 | 188.86 | -87.39 | 12.74 | 14.41 |
+| deep 13 | 181.03 | -78.35 | 5.62 | 6.33 |
+| deep 14 | 187.69 | -74.13 | 6.95 | 7.81 |
+| deep 15 | 187.32 | -35.62 | 15.23 | 15.79 |
+| deep 16 | 189.70 | -37.21 | 16.04 | 17.38 |
+| deep 17 | 189.41 | -81.99 | 14.11 | 15.41 |
+| deep 18 | 193.14 | -56.86 | 6.70 | 7.62 |
+| deep 19 | 192.05 | -29.09 | 26.02 | 26.30 |
+| deep 20 | 209.46 | -91.58 | 16.38 | 16.64 |
+| deep 21 | 209.60 | -42.23 | 18.97 | 19.22 |
+| deep 22 | 211.56 | -104.64 | 9.92 | 14.59 |
+| deep 23 | 211.68 | -76.91 | 18.27 | 18.51 |
+| deep 24 | 192.38 | -81.59 | 13.90 | 14.32 |
+| deep 25 | 204.10 | -82.19 | 4.78 | 5.70 |
+| deep 26 | 210.60 | -92.88 | 4.88 | 5.00 |
+| deep 27 | 206.28 | -62.86 | 6.74 | 7.55 |
+| deep 28 | 208.33 | -45.48 | 17.35 | 17.71 |
+| deep 29 | 211.00 | -104.62 | 10.36 | 10.59 |
+| deep 30 | 215.21 | -48.10 | 25.40 | 27.94 |
+| deep 31 | 226.86 | -77.99 | 12.71 | 15.84 |
+| deep 32 | 223.98 | -35.27 | 20.65 | 22.39 |
+| deep 33 | 229.09 | -79.83 | 11.81 | 12.72 |
+| deep 34 | 228.20 | -24.08 | 19.11 | 21.67 |
+| deep 35 | 250.91 | -110.92 | 10.64 | 11.35 |
+| deep 36 | 250.76 | -99.32 | 12.32 | 12.96 |
+| deep 37 | 249.94 | -65.21 | 17.26 | 17.45 |
+| deep 38 | 247.47 | -103.41 | 9.43 | 10.23 |
+| deep 39 | 249.22 | -40.27 | 27.53 | 27.73 |
+| deep 40 | 258.59 | -80.69 | 9.12 | 10.56 |
+| deep 41 | 261.71 | -130.33 | 8.51 | 9.14 |
+| deep 42 | 261.48 | -75.13 | 11.40 | 15.85 |
+| deep 43 | 259.98 | -55.95 | 22.65 | 27.15 |
+| deep 44 | 259.84 | -75.92 | 9.13 | 13.61 |
+| deep 45 | 260.87 | -61.65 | 17.78 | 21.46 |
+| deep 46 | 256.79 | -69.71 | 6.69 | 7.39 |
+| deep 47 | 257.63 | -95.81 | 10.75 | 11.22 |
+| deep 48 | 257.58 | -51.53 | 25.10 | 25.63 |
+| deep 49 | 260.70 | -113.02 | 9.33 | 10.43 |
+| deep 50 | 258.95 | -57.12 | 18.62 | 19.17 |
+| deep 51 | 262.27 | -97.61 | 13.95 | 14.17 |
+| deep 52 | 259.30 | -38.07 | 21.44 | 24.51 |
+| deep 53 | 270.03 | -79.92 | 10.07 | 11.42 |
+| deep 54 | 269.03 | -54.95 | 16.32 | 17.60 |
+| deep 55 | 272.73 | -85.40 | 16.89 | 18.93 |
+| round2 0.15 | 146.47 | +51.25 | 31.87 | 32.58 |
+| round2 0.2 | 196.61 | +28.94 | 22.37 | 23.93 |
+| fix2 0.1 | 105.10 | +33.29 | 12.87 | 26.88 |
+| fix2 0.15 | 146.47 | +18.95 | 11.77 | 17.76 |
+| fix2 0.2 | 196.61 | +14.22 | 10.01 | 15.10 |
+
+There are only eight positive-bite observations, including the five probes.
+Of the 71 GPU strokes, 68 skimmed above median ground. Six of those still
+had cut errors above 22 mm. A taper based on these two terrain statistics
+cannot establish a 22 mm upper error bound.
+
+For a reproducible forecast, fit all 76 rows with equal weights by
+nonnegative least squares. With depth `d` in metres and
+`b = max(signed bite, 0)` in metres, the predicted cut error in mm is:
+
+`e = 10.3053 + 16.5889*d + 31.4758*b + 1372.2165*d*b`.
+
+Nonnegative coefficients keep the forecast monotone in depth and bite.
+RMS residual is 5.104 mm. The largest underprediction is 13.092 mm. This is
+an empirical mean forecast, not a physical error model or a safety bound.
+The maximum forecast along each taper over depth 0 to 0.272727 m is:
+
+| D (m) | B (mm) | Maximum forecast cut error (mm) |
+| ---: | ---: | ---: |
+| 0.12 | 30 | 27.001 |
+| 0.12 | 20 | 22.944 |
+| 0.12 | 18 | 22.132 |
+| 0.12 | 17 | 21.727 |
+
+Keep `D = 0.12`. Reduce `B` from 0.030 to 0.017 m to meet the requested
+22 mm forecast, rounded down to a whole millimetre. The taper is
+`np.interp(depth, [0, 0.12], [0.075, 0.017])`. It gives 75, 46 and 17 mm at
+0, 60 and 120 mm ground depth. The 50, 30 and 10 mm retries are still tried
+when below the current cap. Neither the plateau depth nor the extrapolation
+of positive bites to 0.273 m is established by these data. The 30 mm
+acceptance limit stays fixed. An actual 8 mm spare margin remains unverified.
+
+Scripts `taper_data.py` and `taper_fit.py`, CSV/JSON rows and the fit are under
+`/private/tmp/claude-501/-Users-farhad-work-personal-cnstrction-rob/12ca5789-bd36-4f6c-99e4-72e513010395/scratchpad/codex/b5_fix3/`.
+No new physical probe was run.
+
+#### Offline choices on the saved GPU states
+
+Each row rechooses from the named post-cycle state, using that cycle's yaw
+as the starting yaw. No simulation or state restart is involved. All eight
+cylinder fills recompute within 1e-12 of their ledgers. Predicted volume is
+geometric coverage of the enlarged floor, not payload or cylinder removal.
+Positive lip offsets mean above the named reference.
+
+| Saved state after cycle | Yaw (rad) | End radius (m) | Run (m) | Lip above bottom (mm) | Lip above median (mm) | Predicted cut (L) | Built | Rejections T/A/E/P |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| shallow 5 | +0.0620 | 0.61 | 0.26 | +25.00 | +42.22 | 3.082 | 88 | 260/0/43/2 |
+| shallow 8 | -0.0620 | 0.61 | 0.26 | +25.00 | +60.04 | 2.762 | 80 | 261/0/37/0 |
+| shallow 12 | -0.0000 | 0.62 | 0.26 | +17.66 | +74.48 | 2.376 | 78 | 261/0/33/1 |
+| shallow 16 | -0.0000 | 0.62 | 0.26 | +9.67 | +68.52 | 2.211 | 85 | 295/0/30/2 |
+| deep 20 | +0.0804 | 0.58 | 0.26 | +170.79 | -8.18 | 2.416 | 81 | 205/56/22/0 |
+| deep 41 | +0.0000 | 0.59 | 0.26 | +123.83 | +85.30 | 2.114 | 61 | 194/80/22/1 |
+| deep 50 | -0.0804 | 0.60 | 0.26 | +91.69 | +79.80 | 2.268 | 46 | 277/39/22/1 |
+| deep 55 | +0.0000 | 0.59 | 0.25 | +93.57 | +110.55 | 2.213 | 46 | 305/37/22/1 |
+
+Rejection columns are T: transmission toggle, A: too close to the swing axis,
+E: entry clearance below 10 mm, P: plate intrusion. These are counts of the
+first failing gate per attempted reference. All other rejection counts are
+zero, including `no_predicted_removal`. Built counts include each successful
+yaw/end/run once, after its first successful depth/entry retry.
+
+The shallow choices end at 0.61 to 0.62 m, as expected. Deep states 20 and
+50 choose yawed strokes; states 41 and 55 choose centred strokes. Deep
+state 20 cuts 8.18 mm below median ground. The other deep lips stand 79.80
+to 110.55 mm above it, and 91.69 to 123.83 mm above the bottom. They respect
+the requested 30 mm maximum bite under median ground, but are not bottom
+sweeps. The wide-band percentile guard controls all eight chosen lips.
+This remains a skimming risk. The chosen rule has not yet shown that it
+finishes the deep toe. Shallow lips also stand 42.22 to 74.48 mm above their
+run medians. These differences from a low floor sweep are not hidden.
+
+#### Rerun budgets and job control
+
+Shallow stays at 16 cycles. Deep now allows 100 cycles. The estimated pit
+removal, including slopes and the enlarged floor, is 213 to 287 kg. This is
+in the deep config note. Required cycle counts remain unknown.
+
+Job 12358924 ran 60 cycles between minute 55 and minute 170. That is about
+115 wall seconds per cycle, including recording and choice, rather than
+the bare benchmark's 77.3 s. Use a 1.25 margin:
+
+| Job | Cycles | Episode estimate (s) | Episode cap (s) | Video cap (s) | Tests (s) | Report/margin (s) | Slurm time |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Shallow | 16 | 2300 | 2400 | 2400 | 4500 | 600 | 02:45:00 |
+| Deep | 100 | 14375 | 14400 | 13200 | 4500 | 600 | 09:05:00 |
+
+Episode caps round up for setup. Video uses 163 frames per cycle and the
+measured `51/294 * 547200/243000` seconds per frame. Estimates are 1018.76
+and 6367.23 s. Caps exceed twice those values. All caps and comments agree.
+Both jobs keep one A100, 12 CPUs and 60 GB RAM.
+
+`EARTH_HOLE_SKIP_TESTS=1` and `EARTH_HOLE_SKIP_VIDEO=1` default off. The
+headers describe them as rerun options for a commit whose tests already ran
+on Narval. The report always runs before video, including after a failed or
+timed-out episode. A failed executed step retains a nonzero job status.
+
+#### Local validation of this redesign
+
+The requested seven-file CPU pytest command returned 124 passed, 3 deselected
+and the one known HEAD failure in 1761.63 s. All 54 heuristic tests passed.
+The failure is `test_controller_matches_the_cpu_reference_on_its_own_clock`
+at `tests/test_earth_hole_robot.py:166`: the actuator energy sum differs by
+2.5035e-7 J, or 3.0827e-9 relative, against a 1e-9 tolerance. That file and
+the energy implementation are unchanged. The suite exits 1 for this failure.
+
+All 64 first-study compatibility cases match HEAD `8966713` bit for bit.
+The six first-study heuristic functions are textually unchanged. Both job
+scripts pass separate `bash -n` checks. All 144 stub scenarios pass. These
+cover both skip switches, two fresh job IDs, step failures and timeouts,
+report execution and retained scalar output. `git diff --check` passes.
+The final reporting-only adjustment passed two focused tests in 1.72 s.
+
+The coarse shallow episode used 19200 particles, 40 mm spacing, 10 MPM
+iterations and the unchanged 16-cycle budget. It stopped on `hole_passes`
+after two cycles and exited 0. Both cycles were feasible and valid. This
+is code-path evidence, not a full-resolution physical result.
+
+| Coarse cycle | Fill (%) | Removed (kg) | Cut deadline (mm) | Peak tracking (mm) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 13.844002 | 5.653333 | 3.227 | 14.000 |
+| 2 | 0.954079 | 3.733333 | 3.523 | 7.202 |
+
+Total removal was 9.386667 kg. Both saved cylinder metrics recompute exactly.
+Removal and energy ledgers, enlarged-floor scores and bite bounds all pass
+recomputation. Report-only reconstruction exits 0 and retains the result.
+The supplied CPU environment and caches were used, with all new scratch
+writes redirected to `codex/b5_fix3/`. No full-resolution simulation ran.
+
+The full-resolution GPU rerun remains the physical test. Unverified items
+are cylinder pass rates, heap return during curl, deep toe clearance, loads,
+validity and deadlines over whole episodes, actual GPU wall time and video.
+The coarse CPU run is code-path evidence only. No remote machine was
+contacted, no package installed, and no result, task or spec file changed.
+
+#### Earlier implementation and validation before this redesign
+
+The following records describe the preceding rule and its probes. The
+redesign above supersedes their highest-cell reference, 30 mm deep bite,
+60-cycle budget and job sizes.
+
 The cylinder heuristic repair uses a clipped ground reference and smaller bites
 at depth. Only the cylinder path changes. The first-study heuristic is preserved.
 The shallow and deep cylinders remain 0.3/0.10 m and 0.4/0.25 m in diameter/depth,

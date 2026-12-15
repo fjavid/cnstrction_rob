@@ -108,11 +108,42 @@ def next_actions(fields, target, config):
     return candidates
 
 
-# Provisional taper from review_b5_r2/cone_0.15_34.json and cone_0.20_34.json:
-# full-resolution pits at 0.15/0.20 m, lips 51.3/28.9 mm below the floor,
-# gave cut-deadline errors 31.87/22.37 mm (limit 30 mm).
+# Provisional monotone fit to 71 GPU strokes and five full-resolution probes
+# (PROGRESS.md, Batch 5). At the observed depths, the 30 mm deep cap predicts
+# 27.00 mm cut-deadline error; 17 mm predicts 21.73 mm, below the 22 mm target.
+# The fit has 5.10 mm RMS error. Only the GPU rerun can qualify feasibility.
 DEEP_BITE_REFERENCE_DEPTH_M = .12
-DEEP_BITE_MAX_M = .030
+DEEP_BITE_MAX_M = .017
+
+
+# GPU diagnosis: heap run-in was 31 to 128 mm; dense lateral toes must stay
+# within 15 to 35 mm of the cylinder edge. Sweep plus dilation gives 130 mm
+# near clearance and 50 mm lateral/far clearance at the cylinder bottom.
+CYLINDER_FLOOR_SWEEP_M = .08
+CYLINDER_FLOOR_DILATION_M = .05
+
+
+def cylinder_floor_weights(grid, target, config):
+    """Fractional grid coverage of the swept and dilated circular floor."""
+    from .target import coverage
+
+    dx = grid["spacing"]
+    x, y = [grid["lo"][a]+(np.arange(grid["shape"][a])+.5)*dx for a in (0, 1)]
+    plan = np.stack(np.meshgrid(x, y, indexing="ij"), axis=-1)
+    centre = np.asarray(target["footprint"]["center_xy_m"])
+    toward = np.asarray(config["excavator"]["swing_axis_xy_m"])-centre
+    toward = toward/np.linalg.norm(toward)
+    offset = plan-centre
+    along = np.clip(offset @ toward, 0, CYLINDER_FLOOR_SWEEP_M)
+    distance = np.linalg.norm(offset-along[..., None]*toward, axis=-1)
+    radius = target["footprint"]["size_m"][0]/2+CYLINDER_FLOOR_DILATION_M
+    return coverage(distance-radius, dx)
+
+
+def cylinder_bite_ground(surface, interior, wide, grade):
+    """Clipped interior median and outer-band 90th percentile for one run."""
+    return (float(np.median(np.minimum(surface[interior], grade))),
+            float(np.percentile(np.minimum(surface[wide], grade), 90)))
 
 
 def cylinder_actions(fields, target, config):
@@ -121,7 +152,8 @@ def cylinder_actions(fields, target, config):
     Heights come from cylinder_fill. Clip the bite reference at original grade
     so spoil heaps do not raise it. Entry and plate checks still see the heaps.
     The episode owns the 2% stop. There is no legacy minimum-volume cutoff here.
-    Bound the bite against all ground along the run, including the side walls.
+    Work on the enlarged floor. Measure the bite from the interior median,
+    bounded to 75 mm below the wide band's 90th percentile.
     The search ceiling never forces a deeper bite. The episode scores the first
     buildable retry of every run; deeper lips and higher entries are tried first.
     """
@@ -131,7 +163,10 @@ def cylinder_actions(fields, target, config):
     dx = grid["spacing"]
     x, y = [grid["lo"][a]+(np.arange(grid["shape"][a])+.5)*dx for a in (0, 1)]
     strips = {"weights": {"x": x, "y": y}}
-    work = fields["footprint_weights"]*np.maximum(fields["cylinder_surface_height"], fields["cylinder_occupied_height"])
+    # cylinder_fill's two height arrays cover the whole grid, before its
+    # footprint weights are applied. Reuse their exact vertical definitions.
+    work = cylinder_floor_weights(grid, target, config)*np.maximum(
+        fields["cylinder_surface_height"], fields["cylinder_occupied_height"])
     if not (work > 0).any():
         return []
     xx, yy = np.meshgrid(x, y, indexing="ij")
@@ -160,29 +195,35 @@ def cylinder_actions(fields, target, config):
         far = float(centres[held[-1]]+BIN_M/2)
         run = float(np.clip(far-(centres[held[0]]-BIN_M/2), RUN_MIN_M, RUN_MAX_M))
         lower = target["bottom_z_m"]+max(-.04, config["search"]["lip_above_bottom_m"][0])
-        for shift in (*SHIFTS_M, -.09, -.12, -.15, -.18):
-            start, end = far+shift, far+shift-run
-            over_run = wide_band & (along >= end) & (along <= start)
-            if not (over_run & band & (work > 0)).any():
-                continue
-            highest = float(np.minimum(surface[over_run], target["surface_z_m"]).max())
-            depth = target["surface_z_m"]-highest
-            largest_bite = float(np.interp(depth, [0., DEEP_BITE_REFERENCE_DEPTH_M],
-                                          [LIP_DEPTH_MAX_M, DEEP_BITE_MAX_M]))
-            bites = [largest_bite, *(bite for bite in (.05, .03, .01) if bite < largest_bite)]
-            for bite in bites:
-                lip = max(highest-bite, lower)
-                action = dict(zip(ACTION, [yaw, end, run, lip]))
-                top0 = entry_top(profile, start, lip)
-                for top in np.arange(top0, lip-.05, -.02):
-                    key = (*action.values(), float(top))
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    candidates.append((action, float(top), profile))
-                    first = lip_track(end, run, lip, top, arm["bucket_size_m"][0]+arm["wall_thickness_m"])[0][0]
-                    if first[1] < np.interp(first[0], profile[:, 0], profile[:, 1])+.01:
-                        break   # the episode records this rejection; do not lower entry further
+        # A narrow apron heap still needs a plate-length stroke to curl near
+        # the machine. Extend behind it without moving the intended near end.
+        runs = [(far, run)]
+        if run < RUN_MAX_M-1e-12:
+            runs.append((far+RUN_MAX_M-run, RUN_MAX_M))
+        for run_start, run in runs:
+            for shift in (*SHIFTS_M, -.09, -.12, -.15, -.18):
+                start, end = run_start+shift, run_start+shift-run
+                over_run = wide_band & (along >= end) & (along <= start)
+                if not (over_run & band & (work > 0)).any():
+                    continue
+                ground, shoulder = cylinder_bite_ground(surface, over_run & band, over_run, target["surface_z_m"])
+                depth = target["surface_z_m"]-ground
+                largest_bite = float(np.interp(depth, [0., DEEP_BITE_REFERENCE_DEPTH_M],
+                                              [LIP_DEPTH_MAX_M, DEEP_BITE_MAX_M]))
+                bites = [largest_bite, *(bite for bite in (.05, .03, .01) if bite < largest_bite)]
+                for bite in bites:
+                    lip = max(ground-bite, shoulder-LIP_DEPTH_MAX_M, lower)
+                    action = dict(zip(ACTION, [yaw, end, run, lip]))
+                    top0 = entry_top(profile, start, lip)
+                    for top in np.arange(top0, lip-.05, -.02):
+                        key = (*action.values(), float(top))
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        candidates.append((action, float(top), profile))
+                        first = lip_track(end, run, lip, top, arm["bucket_size_m"][0]+arm["wall_thickness_m"])[0][0]
+                        if first[1] < np.interp(first[0], profile[:, 0], profile[:, 1])+.01:
+                            break   # the episode records this rejection; do not lower entry further
     return candidates
 
 

@@ -222,12 +222,11 @@ Review focus: `dig_step` removes only bucket soil, and the first study's scene i
 
 ### Batch 5: the heuristic under the new rule, one shallow and one deep hole
 
-Status: code written, repaired twice, review round 3 clean. GPU run of the shallow hole done
-2026-12-14 (Narval job 12358923): 16 feasible, valid cycles, not passed, 5.39 % fill at the budget.
-Cause found in the saved particles: the heap pushed ahead of the lip stands just outside the
-cylinder's near edge and collapses into the hole when the bucket curls away (see `PROGRESS.md`).
-The deep hole's job (12358924) is running. No GPU run yet. Runs on the blunt lip,
-before Batch 2's decision. Depends on Batches 3 and 4.
+Status: in progress. First GPU episodes done 2026-12-14 (Narval jobs 12358923 and 12358924): all
+but one cycle feasible, neither hole passed (5.39 % and about 8 to 12 % fill). The stroke choice
+was redesigned from the diagnosis (see the review history and `PROGRESS.md`). Review round 4
+cleared the shallow job and blocked the deep job on a missing load bound at depth. The shallow
+rerun is on the GPU. The deep rerun waits for the load gate.
 
 Scope: the terrain-reading heuristic adapted to the cylinder-fit rule and the deeper cut range, run
 as full episodes.
@@ -491,6 +490,18 @@ the first study.
   full-resolution dig records show zero crossings. Risk carried into the GPU run: the tapered bite
   is measured from the highest cell along the run, so on dug ground the deep hole may skim
   (under 1.5 kg per cycle). If the GPU run shows that, change the reference before the taper.
+- Batch 5, GPU episodes, 2026-12-14 (Narval jobs 12358923 and 12358924): neither hole passed.
+  Shallow: 16 feasible cycles, 5.39 % fill. Deep: 59 feasible cycles, 8 to 12 % fill from cycle
+  41, cycle 60 missed the cut deadline. Diagnosis and a reach map are in `PROGRESS.md`. No hole of
+  the approved range is out of reach. Codex redesigned the stroke choice: a floor region 0.13 m
+  past the near edge and 0.05 m past the other edges, and a bite measured from the run's median
+  ground.
+- Batch 5, round 4, 2026-12-14, fresh Claude reviewer, on the redesign: blocked for the deep job
+  only. Nothing bounds the soil a stroke meets at depth. On the saved deep state 60 the new rule
+  picks a stroke with a load number of 1.24 L m (lip depth times litres in its path); the 42
+  feasible deep strokes are at or under 0.70 and the one that missed the deadline is at 1.27. The
+  shallow job was cleared and rerun. Repair by a fresh Codex agent: a load gate at depth and
+  lighter retry rungs.
 
 ## Final acceptance criteria
 

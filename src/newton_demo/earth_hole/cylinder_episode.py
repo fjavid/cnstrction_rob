@@ -42,15 +42,17 @@ def stop_interpretation(reason, counts, cycle=None):
             failures.update(set(rest["invalid_reasons"])-{"unaccounted_soil_momentum"})
         if not cycle["actual_clearance"]["clear"]:
             failures.add("outline_clearance")
-        status = "infeasible" if not cycle["feasible"] else "physically invalid"
+        status = "physically invalid" if not cycle["valid_physics"] else "infeasible"
+        interpretation = ("a limit of the heuristic's stroke on this machine, not a soil result"
+                          if status == "infeasible" else "a simulation validity failure, not a soil result")
         return (f"the executed stroke was {status}: {', '.join(sorted(failures))}; "
-                "a limit of the heuristic's stroke on this machine, not a soil result")
+                f"{interpretation}")
     return {
         "soil_not_settled": "the soil did not settle within the post-removal hold",
         "hole_passes": "the settled cylinder fill passed the 2% rule",
         "no_soil_removed": "the executed stroke removed no soil",
         "cycle_budget": "the provisional cycle budget was exhausted",
-        "no_removable_soil": "the heuristic predicted no removable cylinder soil",
+        "no_removable_soil": "the heuristic predicted no removable soil in the enlarged floor region",
         "partial_saved_cycles": "the episode has no saved terminal stop; only completed cycles are reported",
     }[reason]
 
@@ -67,13 +69,13 @@ def outline_clearance(poses, config):
 
 
 def choose_stroke(fields, hole, config, yaw=0.):
-    """Choose the greatest cylinder volume covered among buildable runs.
+    """Choose the greatest floor-region volume covered among buildable runs.
 
-    Score = dx² sum(footprint_fraction * min(remaining_height, bite_height))
+    Score = dx² sum(floor_fraction * min(remaining_height, bite_height))
     over the bucket's interior width and level run. Remaining height is the
-    larger cylinder surface/occupied height. Bite height is positive cylinder
+    larger supported/occupied height above the bottom. Bite height is positive
     bottom + remaining height - lip height + plate thickness. Soil heaped above
-    the cylinder does not increase its score. This predicts coverage, not payload.
+    original grade does not increase its score. This predicts coverage, not payload.
     For each yaw/end/run, take the first successful depth/entry retry. Shallower
     retries cannot increase this score. Ties keep the original far-first order.
     """
@@ -83,7 +85,8 @@ def choose_stroke(fields, hole, config, yaw=0.):
     x, y = [grid["lo"][a]+(np.arange(grid["shape"][a])+.5)*grid["spacing"] for a in (0, 1)]
     strips = {"weights": {"x": x, "y": y}}
     remaining = np.maximum(fields["cylinder_surface_height"], fields["cylinder_occupied_height"])
-    work = fields["footprint_weights"]*remaining
+    weights = heuristic.cylinder_floor_weights(grid, hole["target"], config)
+    work = weights*remaining
     soil_top = hole["target"]["bottom_z_m"]+remaining
     built, best = set(), None
     useful = bool((work > 0).any())
@@ -95,7 +98,7 @@ def choose_stroke(fields, hole, config, yaw=0.):
         band, along = heuristic.strip(strips, action["yaw_rad"], config)
         over = band & (along >= action["end_radius_m"]) & (along <= action["end_radius_m"]+action["run_m"])
         cut = np.maximum(soil_top-action["bottom_z_m"]+config["excavator"]["wall_thickness_m"], 0)
-        volume = float((fields["footprint_weights"]*np.minimum(remaining, cut)*over).sum()*grid["spacing"]**2)
+        volume = float((weights*np.minimum(remaining, cut)*over).sum()*grid["spacing"]**2)
         if volume <= 0:
             rejected.append({**attempt, "reason": "no_predicted_removal"})
             continue

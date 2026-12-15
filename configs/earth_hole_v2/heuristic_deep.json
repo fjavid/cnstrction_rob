@@ -1,7 +1,7 @@
 {
   "extends": "heuristic_shallow.json",
-  "note": "Largest cylinder pilot. The provisional 60-cycle budget allows for smaller bites at depth; no complete full-resolution episode establishes the required count. The bite cap falls from 0.075 m at grade to 0.030 m at 0.12 m ground depth, based provisionally on two full-resolution points. Blunt lip. Do not move or resize the hole automatically.",
+  "note": "Largest cylinder rerun with 100 cycles. The pit needs an estimated 213 to 287 kg including the slopes and enlarged floor. The required cycle count remains unverified. Use the same enlarged floor and robust bite reference as the shallow run. The provisional bite cap tapers from 75 mm at grade to 17 mm at 0.12 m median ground depth, based on 71 GPU strokes and five probes. Blunt lip. Do not move or resize the hole automatically.",
   "target": {"depth_m": 0.25, "footprint": {"size_m": [0.4, 0.4]}},
   "search": {"lip_above_bottom_m": [-0.04, 0.24]},
-  "episode": {"maximum_cycles": 60}
+  "episode": {"maximum_cycles": 100}
 }
