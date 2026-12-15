@@ -4694,3 +4694,39 @@ error at the cut deadline stayed between 11.0 and 23.3 mm. The lowered ground
 runs 0.243 m beyond the cylinder and stays 0.30 m clear of the machine-side
 wall. Review round 6 recomputed every limit in this ledger from the rule and
 found them equal bit for bit.
+
+#### Deep hole at the new centre, first attempt, 2026-12-15
+
+Narval job 12391942, commit `f12b5c5`, CPU tests run (132 passed in 3,526 s),
+video skipped. The episode stopped after 14 cycles because the home folder on
+Narval reached its 50 GB quota while saving cycle 15 (`OSError: [Errno 122]
+Disk quota exceeded`). That is not a soil or machine result. All 14 cycles are
+feasible with valid physics. Outputs are in
+`results/earth_hole_v2/heuristic_deep_12391942/`.
+
+| Cycle | Fill after (%) | Removed (kg) | Load (L m) | Load limit in force (L m) | Peak stick torque (Nm) | Error at cut deadline (mm) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 73.22 | 7.36 | 0.697 | 0.700 | 536 | 14.0 |
+| 2 | 62.26 | 8.38 | 0.690 | 0.770 | 496 | 11.8 |
+| 3 | 55.44 | 5.89 | 0.741 | 0.847 | 535 | 16.4 |
+| 4 | 45.99 | 9.96 | 0.895 | 0.932 | 783 | 24.1 |
+| 5 | 40.26 | 4.79 | 0.586 | 0.753 | 713 | 21.5 |
+| 6 | 38.51 | 5.18 | 0.384 | 0.583 | 519 | 16.1 |
+| 7 | 38.05 | 5.92 | 0.630 | 0.641 | 556 | 18.5 |
+| 8 | 33.06 | 6.03 | 0.626 | 0.705 | 788 | 26.3 |
+| 9 | 31.28 | 4.55 | 0.437 | 0.521 | 651 | 20.0 |
+| 10 | 29.81 | 4.08 | 0.475 | 0.519 | 626 | 20.5 |
+| 11 | 25.72 | 4.07 | 0.518 | 0.571 | 756 | 22.7 |
+| 12 | 24.13 | 3.16 | 0.424 | 0.463 | 681 | 21.0 |
+| 13 | 24.79 | 4.10 | 0.434 | 0.460 | 469 | 15.6 |
+| 14 | 27.75 | 5.77 | 0.446 | 0.506 | 407 | 13.1 |
+
+The torque feedback held the stick at or under 788 Nm and the error at the cut
+deadline at or under 26.3 mm. The limit fell from 0.93 to 0.46 over cycles 4
+to 13. Fill was 24.13 % at cycle 12, against 33.39 % at cycle 12 of the first
+deep run. It rose again in cycles 13 and 14, to 27.75 %.
+
+The verified result folders were moved from Narval home to
+`/home/fjavid/scratch/earth_hole_v2_archive/` after their file lists and sizes
+were checked against the Mac copies. The rerun (job 12394505) writes to
+scratch through a link at `results/earth_hole_v2/heuristic_deep_12394505`.

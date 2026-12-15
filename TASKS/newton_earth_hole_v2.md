@@ -238,7 +238,8 @@ torque limit near 966 Nm of 1,500. The user decided on 2026-12-14: keep the limi
 heuristic react to its measured stick torque, move the hole centre to radius 0.95 m, and let an
 episode continue after an infeasible cycle. Implemented in `f12b5c5`; review round 6 found no
 blockers. Shallow hole at the new centre passed (job 12391940): 7 feasible cycles, 1.93 % fill,
-468 J per kg. Deep hole at the new centre running (job 12391942).
+468 J per kg. Deep hole at the new centre: job 12391942 stopped after 14 feasible cycles on Narval's
+home disk quota, not on soil; rerun as job 12394505 with output on scratch.
 
 Scope: the terrain-reading heuristic adapted to the cylinder-fit rule and the deeper cut range, run
 as full episodes.
