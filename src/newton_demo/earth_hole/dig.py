@@ -67,13 +67,13 @@ def plate_intrusion(pose, config, ground, grid=.002):
     return depth
 
 
-def lip_track(end_radius, run, bottom_z, top_z, reach):
+def lip_track(end_radius, run, bottom_z, top_z, reach, *, entry_rad=ENTRY_RAD):
     """Dense lip track (r, z): straight entry, fillet, level run to `end_radius`, then the rising arc.
 
     Returns the points and the index of the corner where the level run ends.
     """
     drop = max(top_z+START_ABOVE_M-bottom_z, .02)                   # a run above the ground behind it still starts a little higher
-    angle = min(ENTRY_RAD, np.arccos(max(-1., 1-drop/FILLET_M)))     # a shallow stroke needs less than the full entry angle
+    angle = min(entry_rad, np.arccos(max(-1., 1-drop/FILLET_M)))     # a shallow stroke needs less than the full entry angle
     a = np.linspace(-angle, 0., 30)
     fillet = np.stack([end_radius+run-FILLET_M*np.sin(a), bottom_z+FILLET_M*(1-np.cos(a))], 1)
     rest = drop-FILLET_M*(1-np.cos(angle))
@@ -109,7 +109,7 @@ def fit_points(samples, count, weights=(1., 1., .15)):
     return np.concatenate([samples[:1], inner, samples[-1:]])
 
 
-def cycle(config, action, top_z, durations=(2.5, 3., 3., 3., 2.5, 3.5), *, include_dump=True):
+def cycle(config, action, top_z, durations=(2.5, 3., 3., 3., 2.5, 3.5), *, include_dump=True, entry_rad=ENTRY_RAD):
     """Phases of one approach, cut, curl, swing, dump and return for a dig action.
 
     `top_z` is the highest ground along the stroke; the lip starts `START_ABOVE_M` above it.
@@ -121,7 +121,7 @@ def cycle(config, action, top_z, durations=(2.5, 3., 3., 3., 2.5, 3.5), *, inclu
     length, _, height = arm["bucket_size_m"]
     reach = length+arm["wall_thickness_m"]
     park = np.array(config["motion"]["park_pose"], dtype=float)
-    points, corner = lip_track(end_radius, run, bottom_z, top_z, reach)
+    points, corner = lip_track(end_radius, run, bottom_z, top_z, reach, entry_rad=entry_rad)
     dense = np.column_stack([points, heel_pitch(points, reach)])
     up = dense[-1]+np.linspace(0, 1, 15)[1:, None]*[0., LIFT_M, 0.]
     blend = np.linspace(0, 1, 30)[1:, None]
@@ -144,14 +144,14 @@ def cycle(config, action, top_z, durations=(2.5, 3., 3., 3., 2.5, 3.5), *, inclu
             {"name": "return", "duration_s": back, "dwell_s": .5, "points": [dump[-1], [.9, .7, 0., .5*dump_yaw], park.tolist()]}]
 
 
-def cycle_without_dump(config, action, top_z, start_yaw=0.):
+def cycle_without_dump(config, action, top_z, start_yaw=0., *, entry_rad=ENTRY_RAD):
     """Approach, cut and curl of `cycle`, with no swing, dump or return.
 
     The cycle starts at the park pose turned to `start_yaw`, where the previous cycle ended, and
     ends at the park pose turned to the action's yaw with the load in the bucket. The caller then
     takes the load out of the simulation (`Episode.remove_particles`).
     """
-    approach, cut, curl = cycle(config, action, top_z, include_dump=False)
+    approach, cut, curl = cycle(config, action, top_z, include_dump=False, entry_rad=entry_rad)
     yaw = float(action["yaw_rad"])
     approach["points"][0][3], approach["points"][1][3] = float(start_yaw), .5*(start_yaw+yaw)
     return [approach, cut, curl]

@@ -20,10 +20,14 @@ TEMPLATE_LIMIT = "reach limit of the stroke template; not a soil result"
 # User rule, 2026-12-14. The 711 Nm target corresponds to 22 mm cut-deadline
 # error in the supplied GPU deadline fit. The 30 mm gate stays.
 STICK_TORQUE_TARGET_NM = 711.
-# T = 456.66*L + 329.32 Nm on 87 strokes with L >= .15 from jobs
-# 12358923, 12358924, 12373525, 12377311 and 12376486; intercept rounded
-# to 10 Nm. Near-empty strokes span 116 to 542 Nm, so this is a fitted baseline.
-UNLOADED_STICK_TORQUE_NM = 330.
+# Local-ground recalibration, 2026-12-15: T = 141.49*L + 492.54 Nm on
+# 150 of 221 GPU strokes with L >= .15; RMS residual 137.50 Nm. Round the
+# intercept to 10 Nm. This is a fitted baseline, not an unloaded measurement.
+UNLOADED_STICK_TORQUE_NM = 490.
+# Flat first cuts still measure about .70 L m and were feasible. Retain that
+# start and the previous clip scales: the active-stroke fit reaches 711 Nm at
+# 1.544 L m, above the 1.40 cap. The old deep safe/failing separation no longer
+# holds (.167455 feasible, .155488 failed); this gate is not a deadline bound.
 INITIAL_LOAD_LIMIT_L_M = .70
 MIN_LOAD_LIMIT_L_M, MAX_LOAD_LIMIT_L_M = .20, 1.40
 MIN_UPDATE_LOAD_L_M = .15
@@ -40,7 +44,14 @@ def update_load_limit(limit, load, peak_stick_torque_nm):
 
 
 def stroke_load_l_m(action, fields, target, config):
-    """Lip depth times soil litres above the plate underside in the outer swath."""
+    """Local lip depth times soil litres above the plate underside.
+
+    Depth is the maximum supported ground height across the outer bucket width
+    over the level run minus lip height, clipped at zero. This retains narrow
+    banks that a median misses and corresponds to the peak-torque feedback.
+    Heaps are not clipped at grade. The litres term still includes loose soil.
+    The litres swath also includes the existing 50 mm forward margin.
+    """
     grid, arm = fields["grid"], config["excavator"]
     x, y = [grid["lo"][a]+(np.arange(grid["shape"][a])+.5)*grid["spacing"] for a in (0, 1)]
     outer = dict(config, excavator=dict(arm, bucket_size_m=[arm["bucket_size_m"][0],
@@ -51,7 +62,9 @@ def stroke_load_l_m(action, fields, target, config):
     top = np.maximum(fields["final_surface"], target["bottom_z_m"]+fields["cylinder_occupied_height"])
     underside = action["bottom_z_m"]-arm["wall_thickness_m"]
     litres = float(np.maximum(top[swath]-underside, 0).sum()*grid["spacing"]**2*1000)
-    return (target["surface_z_m"]-action["bottom_z_m"])*litres
+    run = swath & (along >= action["end_radius_m"])
+    depth = max(float(fields["final_surface"][run].max())-action["bottom_z_m"], 0.)
+    return depth*litres
 
 
 def rejection_counts(rejected):
@@ -112,15 +125,17 @@ def outline_clearance(poses, config):
 
 
 def choose_stroke(fields, hole, config, yaw=0., load_limit=INITIAL_LOAD_LIMIT_L_M):
-    """Choose the greatest floor-region volume covered among buildable runs.
+    """Maximize predicted cut inside the cylinder; break ties on floor-region cut.
 
-    Score = dx² sum(floor_fraction * min(remaining_height, bite_height))
+    Score = dx² sum(footprint_fraction * min(remaining_height, bite_height))
     over the bucket's interior width and level run. Remaining height is the
     larger supported/occupied height above the bottom. Bite height is positive
     bottom + remaining height - lip height + plate thickness. Soil heaped above
     original grade does not increase its score. This predicts coverage, not payload.
     For each yaw/end/run, take the first successful depth/entry retry. Shallower
-    retries cannot increase this score. Ties keep the original far-first order.
+    retries cannot increase either volume. Cylinder ties within 1e-12 m³ use
+    floor volume, then the original far-first order. Ring cut cannot buy a loss
+    of cylinder cut. Both volumes are recorded for offline inspection.
     """
     rejected = []
     candidates = heuristic.next_actions(fields, hole["target"], config)
@@ -141,8 +156,10 @@ def choose_stroke(fields, hole, config, yaw=0., load_limit=INITIAL_LOAD_LIMIT_L_
         band, along = heuristic.strip(strips, action["yaw_rad"], config)
         over = band & (along >= action["end_radius_m"]) & (along <= action["end_radius_m"]+action["run_m"])
         cut = np.maximum(soil_top-action["bottom_z_m"]+config["excavator"]["wall_thickness_m"], 0)
-        volume = float((weights*np.minimum(remaining, cut)*over).sum()*grid["spacing"]**2)
-        if volume <= 0:
+        cut_height = np.minimum(remaining, cut)*over
+        volume = float((fields["footprint_weights"]*cut_height).sum()*grid["spacing"]**2)
+        floor_volume = float((weights*cut_height).sum()*grid["spacing"]**2)
+        if floor_volume <= 0:
             rejected.append({**attempt, "reason": "no_predicted_removal"})
             continue
         load = stroke_load_l_m(action, fields, hole["target"], config)
@@ -152,29 +169,39 @@ def choose_stroke(fields, hole, config, yaw=0., load_limit=INITIAL_LOAD_LIMIT_L_
         if action["bottom_z_m"] > hole["target"]["bottom_z_m"]+config["search"]["lip_above_bottom_m"][1]+1e-12:
             rejected.append({**attempt, "reason": "lip_above_search_ceiling"})
             continue
-        phases = dig.cycle_without_dump(config, action, top, yaw)
-        first = phases[1]["points"][0]
-        if first[1] < np.interp(first[0], profile[:, 0], profile[:, 1])+.01-1e-12:
-            rejected.append({**attempt, "reason": "entry_clearance_below_10_mm"})
-            continue
-        try:
-            reference = motion.build(phases, config)
-        except AssertionError as error:
-            rejected.append({**attempt, "reason": str(error)})
+        reference = None
+        for entry_deg in (35., 45., 50.):
+            phases = dig.cycle_without_dump(config, action, top, yaw, entry_rad=np.radians(entry_deg))
+            first = phases[1]["points"][0]
+            angle_attempt = {**attempt, "entry_angle_deg": entry_deg}
+            if first[1] < np.interp(first[0], profile[:, 0], profile[:, 1])+.01-1e-12:
+                rejected.append({**angle_attempt, "reason": "entry_clearance_below_10_mm"})
+                break
+            try:
+                reference = motion.build(phases, config)
+            except AssertionError as error:
+                rejected.append({**angle_attempt, "reason": str(error)})
+                continue
+            break  # A buildable entry keeps its angle, even if a later gate rejects it.
+        if reference is None:
             continue
         intrusion = float(dig.plate_intrusion(reference["pose"], config, profile).max())
         clearance = outline_clearance(reference["pose"], config)
         if intrusion > dig.PLATE_INTRUSION_LIMIT_M or not clearance["clear"]:
-            rejected.append({**attempt, "reason": "plate_intrusion" if intrusion > dig.PLATE_INTRUSION_LIMIT_M else "outline_clearance",
+            rejected.append({**angle_attempt, "reason": "plate_intrusion" if intrusion > dig.PLATE_INTRUSION_LIMIT_M else "outline_clearance",
                              "plate_intrusion_m": intrusion, "clearance": clearance})
             continue
         built.add(key)
-        if best is not None and volume <= best["predicted_cut_volume_m3"]+1e-12:
-            continue
+        if best is not None:
+            difference = volume-best["predicted_cut_volume_m3"]
+            if difference < -1e-12 or (abs(difference) <= 1e-12 and
+                    floor_volume <= best["predicted_floor_cut_volume_m3"]+1e-12):
+                continue
         best = {"action": action, "top_z_m": top, "entry_height_m": float(first[1]), "ground_profile_m": profile.tolist(),
-                "load_l_m": load, "load_limit_l_m": load_limit,
+                "load_l_m": load, "load_limit_l_m": load_limit, "entry_angle_deg": entry_deg,
                 "planned_plate_intrusion_m": intrusion, "reference_clearance": clearance,
-                "predicted_cut_volume_m3": volume, "reference": reference}
+                "predicted_cut_volume_m3": volume, "predicted_floor_cut_volume_m3": floor_volume,
+                "reference": reference}
     if best is not None:
         best.update(built_candidates=len(built), rejected_candidate_counts=rejection_counts(rejected))
         return best, rejected, None

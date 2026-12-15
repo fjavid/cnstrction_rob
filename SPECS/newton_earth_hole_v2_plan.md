@@ -78,7 +78,20 @@ replanning every cycle.
   - The hole centre moves 0.05 m away from the machine, from swing radius 0.90
     to 0.95 m (x = 0.15 m). A reach map found this the best position for the
     deepest holes; only the 0.4 m by 0.25 m hole stays 30 to 45 mm short of
-    full reach on the near side.
+    full reach on the near side. Reversed on 2026-12-15, see below.
+- User decisions, 2026-12-15, after the deep hole stalled near 6 % fill at
+  x = 0.15 (Narval job 12394505):
+  - The hole centre moves back to swing radius 0.90 m (x = 0.10 m). A full
+    stroke at the bottom can start no farther out than about 1.11 m, so the far
+    bottom corner at 1.15 m was out of reach. The earlier reach map checked lip
+    poses, not full strokes. At the bottom, strokes cover end radius 0.66 m to
+    start radius 1.11 m, which fits the 0.40 m cylinder with about 25 mm to
+    spare per side.
+  - The stroke chooser scores predicted cut inside the cylinder and keeps its
+    yaws within the cylinder's span. The load number measures lip depth below
+    the local ground, not the original surface.
+  - A steeper entry (45 and 50 degrees) is tried when the 35 degree entry fails
+    to build, so strokes can come in over a bank.
 - No disposal rule and no dumping (user decisions, 2026-12-13). Dumping is
   treated as a separate problem and is not simulated. A cycle is approach, dig,
   lift. The soil in the lifted bucket is taken out of the simulation (R9).

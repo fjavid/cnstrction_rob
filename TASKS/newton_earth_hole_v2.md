@@ -538,6 +538,14 @@ the first study.
   bit. T0 = 330 Nm is conservative above the 711 Nm target. Replayed over the five earlier
   episodes, the limit never falls below 0.365 and is below the executed load before all three
   strokes that exceeded 900 Nm. Two stale doc lines corrected by the orchestrator.
+- Batch 5, round 7, 2026-12-15, fresh Claude reviewer, on the user decisions after the deep stall
+  (centre back to x = 0.10, chooser scores cut inside the cylinder with yaws in its span, load
+  number from local ground with T0 = 490 Nm, 45 and 50 degree entry fallback): no blockers. The
+  reviewer reproduced four chooser replays and six recomputed loads exactly. Risk noted: with the
+  new load number, 88 of 221 recorded strokes read below the 0.20 floor and 71 below the 0.15
+  update threshold, including the one deep deadline failure at x = 0.10 (975 Nm, L 0.155). So
+  the gate cannot block some heavy thin-layer strokes. Also, late deep replays still put only 12
+  to 29 % of their predicted cut inside the cylinder. Both to check in the GPU reruns.
 
 ## Final acceptance criteria
 

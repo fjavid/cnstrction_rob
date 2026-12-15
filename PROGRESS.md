@@ -4808,3 +4808,81 @@ arm and stroke template, because the far bottom corner is out of reach. The
 reachable bottom band, from end radius 0.66 m to start radius 1.11 m, is
 0.45 m wide, so a centre near x = 0.085 to 0.10 fits it with about 25 mm to
 spare per side. Next steps wait for a user decision.
+
+#### Cylinder scoring, local loads and entry fallback, 2026-12-15
+
+This entry supersedes the active rule above. Historical GPU measurements and their recorded centres remain unchanged. The scene centre is again [0.10, 0.0] m, swing radius 0.90 m. Shallow and deep budgets remain 16 and 100. The 2% cylinder-fill pass rule, 30 mm cut deadline, taper, validity checks and stop rules are unchanged.
+
+`choose_stroke` maximizes predicted cut inside the true cylinder, using the existing supported/occupied heights clipped between bottom and original surface. Floor-region cut breaks cylinder-volume ties within 1e-12 m3; it cannot buy a loss of cylinder cut. The ledger records the primary value as `predicted_cut_volume_m3` and the secondary value as `predicted_floor_cut_volume_m3`. The swept/dilated floor still supplies candidates and the unchanged no-removal stop. Yaws are nine angles within the true angular span, including zero: shallow +/-0.167448079 rad, deep +/-0.224093092 rad.
+
+`dig.py` owns the entry angle. The user approved its minimal scope extension: keyword-only `entry_rad` in `lip_track`, `cycle` and `cycle_without_dump`, default 35 degrees. Only a `motion.build` failure triggers 45 then 50 degrees. A buildable angle is retained; later plate or outline rejection does not trigger a steeper retry. Entry clearance is checked at every attempt. Each executed cycle records `entry_angle_deg`. The existing shallow-drop cap in the template remains. Every angle uses the same IK, transmission, cylinder speed, stroke, acceleration, plate and outline gates. `motion.py` is unchanged.
+
+Load depth is maximum supported ground height across the outer bucket width over the level run minus lip height, clipped at zero. It includes heaps and does not refer to original grade. The litres term is unchanged, including loose soil and the 50 mm forward margin. A median supported-ground depth was zero for 200 of 221 recorded strokes, including the 975 Nm failure, so it misses narrow standing banks. The maximum retains those banks and is appropriate to the peak-torque response, but remains an empirical predictor.
+
+All 221 strokes were recomputed from their own pre-stroke particles, masks and recorded configs: deep 12358924/12376486/12391942/12394505 contribute 60/9/14/100; shallow 12358923/12373525/12377311/12391940 contribute 16/7/8/7. Both centres are included. All 121 recorded old-load fields match within 3.4e-16 L m; the original 87-stroke fit is reproduced.
+
+| New-load fit | n | Slope (Nm / L m) | Intercept (Nm) | r | RMS residual (Nm) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All recorded | 221 | 220.563 | 436.797 | 0.431 | 151.368 |
+| L >= 0.15 | 150 | 141.493 | 492.542 | 0.309 | 137.497 |
+| 12394505 cycles 1 to 50 | 50 | 36.602 | 599.880 | 0.093 | 94.015 |
+| 12394505 cycles 51 to 100 | 50 | 777.039 | 235.871 | 0.752 | 79.655 |
+
+The active-fit residual 5th to 95th percentiles are -180.533 to +239.912 Nm. The separate late-half fit gives -125.650 to +111.835 Nm. Using the new pooled active fit on that late half still overpredicts by a median 131.910 Nm, versus 277.397 Nm for the old fit. The early-half correlation remains weak. These are recorded-sequence fits, not predictions of new episodes.
+
+| Constant | Before | After | Basis |
+| --- | ---: | ---: | --- |
+| Starting limit (L m) | 0.70 | 0.70 | Flat first cuts still measure 0.658 to 0.704 and were feasible. |
+| Clip range (L m) | [0.20, 1.40] | [0.20, 1.40] | Retain the original clip scale; the active unrounded fit reaches 711 Nm at L=1.544, above the cap. |
+| Fitted baseline T0 (Nm) | 330 | 490 | Active-fit intercept 492.542 rounded to 10 Nm, same method as before. |
+| Tiny-update threshold (L m) | 0.15 | 0.15 | Retain the near-empty exclusion; low-load torques remain scattered. |
+| Target / rise cap / denominator floor | 711 Nm / 10% / 1 Nm | unchanged | Required update form. |
+| Forward litres margin | 50 mm | 50 mm | Unchanged litres definition. |
+
+The update is `clip(min(L*(711-490)/max(T-490,1), current_limit*1.10), 0.20, 1.40)`, ignored for L<0.15. The old deep feasible/failing separation no longer holds: cycle 3 of 12358924 is feasible at L=0.167455, but cycle 60 failed at L=0.155488. Thus the original largest-feasible-load reasoning cannot establish a separating threshold. The retained start and clips are empirical controls supported by the initial bite scale and fitted torque range, not a deadline guarantee. No gate was changed to hide this overlap.
+
+At the cleared bottom z=0.010 m, a 1 mm reach sweep gives overlapping buildable level-run intervals covering r=0.659 to 1.122 m. The cylinder spans 0.700 to 1.100 m: near margin 41 mm, far margin 22 mm. At flat initial grade z=0.260 m, the deepest near-wall lip is z=0.089 m with 35 degrees (171 mm deep), and the deepest far-wall lip is z=0.048 m with 50 degrees (212 mm deep). Both pass the plate and outline gates. With the unchanged 75 mm bite guard, both walls build at z=0.185 m, using 35 degrees near and 45 degrees far. A full-depth initial-grade stroke is neither buildable nor a legal first bite.
+
+Offline rechoice used the new config on every saved state of the four x=0.10 jobs: 84 post-cycle states plus four initial states, 88 choices. Each job replays the new load and measured torque history to set its adaptive limit. This does not simulate a counterfactual trajectory. Post-pass states were queried for comparison only. There are 87 selected 35 degree entries and one 45 degree entry.
+
+Actions below are (yaw rad, end m, run m, lip z m); cut is inside-cylinder litres, loads are L m. State N is after cycle N. Rejections count failed attempts, including separate angles.
+
+| Job/state | Action | Entry | Cut L | New L | Old L | Inside % | Rejected |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 12358924/20 | (+0.0000, 0.67, 0.25, 0.12182) | 35 | 0.391052 | 0.377674 | 0.447180 | 26.61 | 915 |
+| 12358924/41 | (+0.0000, 0.65, 0.26, 0.08173) | 35 | 0.340920 | 0.451553 | 0.650099 | 22.31 | 815 |
+| 12358924/55 | (+0.0000, 0.65, 0.26, 0.05424) | 35 | 0.401203 | 0.443218 | 0.798324 | 23.31 | 1010 |
+| 12358924/60 | (+0.2241, 0.70, 0.26, 0.12929) | 35 | 0.002241 | 0.186889 | 0.327142 | 1.17 | 1363 |
+| 12376486/5 | (+0.0560, 0.67, 0.26, 0.09678) | 35 | 1.643717 | 0.662630 | 0.759311 | 65.12 | 547 |
+| 12376486/9 | (+0.0000, 0.67, 0.26, 0.06116) | 35 | 1.302877 | 0.144728 | 0.713433 | 73.90 | 1120 |
+| 12373525/7 | (-0.0419, 0.70, 0.26, 0.11323) | 35 | 0.117025 | 0.338734 | 1.001256 | 22.46 | 1450 |
+| 12377311/8 | (+0.0419, 0.70, 0.26, 0.11323) | 35 | 0.097547 | 0.442211 | 0.973951 | 25.37 | 1606 |
+
+Late deep choices do not put most predicted cut inside the cylinder: none of states 41 to 60 in 12358924 exceeds 50%. The required states 20/41/55/60 give 26.61/22.31/23.31/1.17%. States 5/9 of 12376486 give 65.12/73.90%. The new score cannot create a cylinder-heavy stroke when the candidate set and gates do not admit one. Full-resolution excavation success remains unverified.
+
+Centre dependencies were searched across tracked files. Active centre literals were changed in scene.json, both heuristic notes and the heuristic centre/floor/apron/runout tests. target.py, metrics.py, heuristic.py, cylinder_episode.py, cylinder_check.py and recording.py derive their geometry from the supplied config. bed.py and benchmark.py retain machine-relative physical strokes. target.json and lip_pilot.json inherit first-study configs rather than scene.json and already remain at [0.1,0]. First-study planning, study, simulate, synthetic, validation and lip-pilot centre consumers are unchanged. Historical 0.15-centre records and unrelated 0.15 radii, depths and removal heights remain.
+
+Full tables, exact rejection reasons, fits, scripts and centre searches are in:
+`/private/tmp/claude-501/-Users-farhad-work-personal-cnstrction-rob/12ca5789-bd36-4f6c-99e4-72e513010395/scratchpad/codex/b5_fix6/`
+Authoritative tables are `load_report.md`, `rechoice_report.md`, `reach_report.md` and `centre_dependencies.md`. `loads.json` contains all 221 measurements; `feedback_replay.json` contains the final measured-history limits. Intermediate diagnostic files are not final validation.
+
+#### Final CPU and offline validation of the local-load rule, 2026-12-15
+
+With the same candidates, terrain, adaptive limit and gates, cylinder-primary scoring increases predicted cylinder cut in nine of ten replay comparisons and ties in one. The ratios range from 1.000 to 31.671. At deep 12358924 states 20/41/55/60 the new versus floor-only inside-cylinder cuts are 0.391052/0.131673, 0.340920/0.099651, 0.401203/0.012668 and 0.002241/0.002177 litres. This supports an exact floor tie-breaker instead of a tunable secondary weight. It does not satisfy a majority-inside condition on late terrain. `score_report.md` and `score_ablation.json` contain the ten comparisons.
+
+The final-code coarse shallow episode used centre [0.1,0], 19,200 particles, 40 mm particle spacing, 10 MPM iterations and the unchanged 16-cycle budget. The CPU harness bypasses only Episode's CUDA assertion in memory; all other assertions remain active. It stopped after two cycles:
+
+| Cycle | Fill % | Removed kg | Entry degrees | Load L m | Limit before / after | Stick Nm | Cut error mm | Feasible / valid |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | --- |
+| 1 | 6.991479 | 5.866667 | 35 | 0.699667 | 0.700 / 0.770 | 278.043 | 3.588 | true / true |
+| 2 | 0.119368 | 4.373333 | 35 | 0.724342 | 0.770 / 0.847 | 319.224 | 5.876 | true / false |
+
+Cycle 2 fails `bucket_wall_passage`: 0.106666669 kg, one coarse particle, is 3.2258075% of peak cavity mass, above the unchanged 1% gate. The episode stops at `cycle_failed` with `task_success=false`, despite fill below 2%. This is a simulation validity failure, not a soil result. The raw empty-bucket post-removal momentum flag is also preserved; the pre-existing R9 rest rule excludes that zero-denominator diagnostic, so `rest_valid_physics` is true. No validity rule was altered. Total removed mass is 10.240000248 kg.
+
+Fresh final-code rechoices exactly reproduce every chosen field and rejection row for both coarse cycles. Fill, angle, load, torque, feedback and energy ledgers recompute exactly; particle-count removal matches within 1e-9 kg. Report-only preserves the summary and exits 1. Evidence: `coarse_final/`, `coarse_validation.json`, `coarse_validation.out` and `coarse_report_only.out`. This verifies the code path and failure propagation, not full-resolution qualification. No new GPU episode ran.
+
+The 64 first-study compatibility cases match HEAD 26580c5 bit for bit, including the optional entry defaults. Focused new-rule tests passed 12/12 in 1.66 s, and the saved-trench checks passed 2/2 in 30.72 s. The full CPU selection and final scope-check results follow below.
+
+The exact seven-file Batch 5 CPU pytest selection completed: 1 failed, 140 passed, 3 deselected in 1943.87s (0:32:23). It exits 1 solely for the known HEAD failure `tests/test_earth_hole_robot.py::test_controller_matches_the_cpu_reference_on_its_own_clock`, an energy-sum difference of 2.50349785e-7 J against the unchanged 1e-9 tolerance. All 70 tests in `tests/test_earth_hole_v2_heuristic.py` passed within that selection, including the CPU CLI episode test. The added tests cover the true-cylinder yaw span, cylinder-primary scoring, the local-ground load and 35/45/50 entry-failure ordering. `test_cpu_final.out` is the complete log.
+
+The final source/config/test hashes match the bytes used for this validation. The pre-existing SPECS edit is byte-identical to the initial snapshot. Original PROGRESS.md and RUNBOOK.md byte prefixes are unchanged; heuristic config edits affect only notes. The git index remains empty and `git diff --check` passes. The only modified paths are the authorized files and the untouched pre-existing SPECS edit. No remote machine, package installation, staging, commit or push was used. `final_checks.out` records the branch, HEAD, preservation checks and final `git status --short`.

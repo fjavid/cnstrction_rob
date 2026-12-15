@@ -171,11 +171,14 @@ def cylinder_actions(fields, target, config):
         fields["cylinder_surface_height"], fields["cylinder_occupied_height"])
     if not (work > 0).any():
         return []
-    xx, yy = np.meshgrid(x, y, indexing="ij")
-    axis = config["excavator"]["swing_axis_xy_m"]
-    angle = np.arctan2(yy-axis[1], xx-axis[0])
+    centre = np.asarray(target["footprint"]["center_xy_m"])-config["excavator"]["swing_axis_xy_m"]
+    bearing = float(np.arctan2(centre[1], centre[0]))
+    half_angle = float(np.arcsin(target["footprint"]["size_m"][0]/(2*np.linalg.norm(centre))))
+    yaws = np.linspace(bearing-half_angle, bearing+half_angle, 9)
+    if abs(bearing) <= half_angle:
+        yaws = np.unique(np.r_[yaws, 0.])
     ranked = []
-    for yaw in np.linspace(angle[work > 0].min(), angle[work > 0].max(), 9):
+    for yaw in yaws:
         band, along = strip(strips, float(yaw), config)
         ranked.append((float((work*band).sum()*dx**2), float(yaw), band, along))
     candidates, seen = [], set()
