@@ -791,7 +791,7 @@ described in the historical records below. Recorded GPU results stay
 unchanged. The taper still uses 0.12 m as its reference depth.
 
 Use the shallow 0.3 m by 0.10 m cylinder or deep 0.4 m by 0.25 m cylinder,
-centred at [0.1, 0] m, with the blunt lip. Budgets are 16 and 100 cycles.
+centred at [0.15, 0] m (swing radius 0.95 m), with the blunt lip. Budgets are 16 and 100 cycles.
 The deep pit needs an estimated 213 to 287 kg including slopes and the
 larger floor. The counts are provisional. No hole moves or shrinks itself.
 The user confirmed the lip range on 2026-12-14: "from 1 cm under the surface down to 4 cm below the bottom, each bite at most 75 mm".
@@ -1260,7 +1260,9 @@ ground profile and deepest stroke use the machine axis and fixed
 END_RADIUS_M and RUN_M. The full-cycle benchmark in benchmark.py also
 uses a fixed machine-relative action from removal.py. Moving the target
 does not move those physical strokes. The pit bounds and every reference
-array are identical at the two centres in the CPU audit. The stored
+array are identical at the two centres in the CPU audit, on the synthetic CPU
+bed. On the GPU-settled bed the footprint's median surface differs by 0.12 mm
+between the centres (review round 6), which is negligible. The stored
 Batch 4 measurements retain their provenance. They do not test new-centre
 heuristic paths. These modules were not edited.
 

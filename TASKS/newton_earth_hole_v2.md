@@ -236,7 +236,9 @@ deep hole stopped at cycle 9 on a missed cut deadline (job 12376486, 31.5 mm aga
 the peak stick torque (0.0313 mm per Nm, correlation 0.955), so the 30 mm limit acts as a stick
 torque limit near 966 Nm of 1,500. The user decided on 2026-12-14: keep the limit and let the
 heuristic react to its measured stick torque, move the hole centre to radius 0.95 m, and let an
-episode continue after an infeasible cycle. A fresh Codex agent is implementing the three.
+episode continue after an infeasible cycle. Implemented in `f12b5c5`; review round 6 found no
+blockers. Shallow hole at the new centre passed (job 12391940): 7 feasible cycles, 1.93 % fill,
+468 J per kg. Deep hole at the new centre running (job 12391942).
 
 Scope: the terrain-reading heuristic adapted to the cylinder-fit rule and the deeper cut range, run
 as full episodes.
@@ -526,6 +528,12 @@ the first study.
   0.61 m, and the shallow pass belongs to the commit before the gate. Several sentences in the
   docs, two code comments and both config notes were wrong after the rerun. The orchestrator
   corrected the text and queued the shallow hole on the committed code.
+- Batch 5, round 6, 2026-12-15, fresh Claude reviewer, on the three user decisions (torque
+  feedback on the load limit, hole centre at radius 0.95 m, continue after an infeasible cycle):
+  no blockers. The rule is implemented as decided and reproduces the shallow GPU ledger bit for
+  bit. T0 = 330 Nm is conservative above the 711 Nm target. Replayed over the five earlier
+  episodes, the limit never falls below 0.365 and is below the executed load before all three
+  strokes that exceeded 900 Nm. Two stale doc lines corrected by the orchestrator.
 
 ## Final acceptance criteria
 

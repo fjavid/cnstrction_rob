@@ -4167,7 +4167,7 @@ redesign above supersedes their highest-cell reference, 30 mm deep bite,
 The cylinder heuristic repair uses a clipped ground reference and smaller bites
 at depth. Only the cylinder path changes. The first-study heuristic is preserved.
 The shallow and deep cylinders remain 0.3/0.10 m and 0.4/0.25 m in diameter/depth,
-centred at [0.1, 0] m. Each episode uses one persistent world and no dumping.
+then centred at [0.1, 0] m (moved to [0.15, 0] m on 2026-12-14). Each episode uses one persistent world and no dumping.
 
 The user confirmed the lip range on 2026-12-14: "from 1 cm under the surface down
 to 4 cm below the bottom, each bite at most 75 mm". This range is no longer
@@ -4581,7 +4581,9 @@ ground profile and deepest stroke use the machine axis and fixed
 END_RADIUS_M and RUN_M. The full-cycle benchmark in benchmark.py also
 uses a fixed machine-relative action from removal.py. Moving the target
 does not move those physical strokes. The pit bounds and every reference
-array are identical at the two centres in the CPU audit. The stored
+array are identical at the two centres in the CPU audit, on the synthetic CPU
+bed. On the GPU-settled bed the footprint's median surface differs by 0.12 mm
+between the centres (review round 6), which is negligible. The stored
 Batch 4 measurements retain their provenance. They do not test new-centre
 heuristic paths. These modules were not edited.
 
@@ -4664,3 +4666,31 @@ files changed in this work. The orchestrator's existing task and spec
 edits were left alone. Results were read only. No remote machine was
 contacted and no package was installed. Nothing was staged, committed
 or pushed. Full-resolution GPU evidence remains outstanding as listed above.
+
+#### GPU result, shallow hole at the new centre, 2026-12-15
+
+Narval job 12391940, one A100, 20 min, exit 0, commit `f12b5c5`, CPU tests
+skipped. Hole 0.3 m by 0.10 m centred at [0.15, 0] m (swing radius 0.95 m),
+blunt lip, torque feedback on. Outputs and the video are in
+`results/earth_hole_v2/heuristic_shallow_12391940/`. Energy is a quasi-static
+estimate, not measured consumption.
+
+The hole passed after 7 cycles at 1.93 % fill. All 7 cycles are feasible
+with valid physics. Total removed 33.86 kg, 468 J per kg.
+
+| Cycle | Fill after (%) | Removed (kg) | End radius (m) | Load (L m) | Load limit in force (L m) | Peak stick torque (Nm) | Error at cut deadline (mm) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 33.52 | 7.26 | 0.78 | 0.699 | 0.700 | 576 | 11.0 |
+| 2 | 11.78 | 6.39 | 0.70 | 0.706 | 0.770 | 562 | 13.2 |
+| 3 | 5.83 | 4.53 | 0.67 | 0.512 | 0.847 | 507 | 14.0 |
+| 4 | 4.56 | 3.71 | 0.66 | 0.638 | 0.932 | 501 | 13.0 |
+| 5 | 3.54 | 4.39 | 0.67 | 0.897 | 1.025 | 724 | 23.3 |
+| 6 | 2.72 | 4.04 | 0.66 | 0.666 | 0.867 | 590 | 17.6 |
+| 7 | 1.93 | 3.53 | 0.66 | 0.706 | 0.954 | 541 | 13.6 |
+
+The load limit rose by 10 % per stroke from 0.70 to 1.025, then fell to 0.867
+after cycle 5, whose stick torque (724 Nm) passed the 711 Nm target. The
+error at the cut deadline stayed between 11.0 and 23.3 mm. The lowered ground
+runs 0.243 m beyond the cylinder and stays 0.30 m clear of the machine-side
+wall. Review round 6 recomputed every limit in this ledger from the rule and
+found them equal bit for bit.
