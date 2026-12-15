@@ -4886,3 +4886,65 @@ The 64 first-study compatibility cases match HEAD 26580c5 bit for bit, including
 The exact seven-file Batch 5 CPU pytest selection completed: 1 failed, 140 passed, 3 deselected in 1943.87s (0:32:23). It exits 1 solely for the known HEAD failure `tests/test_earth_hole_robot.py::test_controller_matches_the_cpu_reference_on_its_own_clock`, an energy-sum difference of 2.50349785e-7 J against the unchanged 1e-9 tolerance. All 70 tests in `tests/test_earth_hole_v2_heuristic.py` passed within that selection, including the CPU CLI episode test. The added tests cover the true-cylinder yaw span, cylinder-primary scoring, the local-ground load and 35/45/50 entry-failure ordering. `test_cpu_final.out` is the complete log.
 
 The final source/config/test hashes match the bytes used for this validation. The pre-existing SPECS edit is byte-identical to the initial snapshot. Original PROGRESS.md and RUNBOOK.md byte prefixes are unchanged; heuristic config edits affect only notes. The git index remains empty and `git diff --check` passes. The only modified paths are the authorized files and the untouched pre-existing SPECS edit. No remote machine, package installation, staging, commit or push was used. `final_checks.out` records the branch, HEAD, preservation checks and final `git status --short`.
+
+#### GPU reruns at centre x = 0.10 after review round 7, 2026-12-15
+
+Commit `f847e79`, CPU tests skipped (run on the Mac before the commit), outputs
+on Narval scratch, Mac copies checked by file list and size.
+
+Shallow hole, job 12430169, 40 min: passed. 14 cycles, all feasible with valid
+physics, fill 1.89 %, 51.9 kg removed, 638 J per kg. Highest stick torque
+840 Nm and largest cut-deadline error 27.9 mm (cycle 7). This is slower than
+the pass at x = 0.15 (7 cycles, 468 J per kg).
+
+Deep hole, job 12430170, 2 h 30 min: the cylinder passed the 2 % rule at cycle
+79 (fill 1.66 %, 215.3 kg removed, 859 J per kg), but cycles 6, 12 and 51 were
+infeasible, so the episode counts as failed (`task_success` false, exit 1).
+Physics stayed valid in every cycle. The 45 degree entry was used once
+(cycle 28).
+
+| Cycle | Fill after (%) | Removed (kg) | Lip z (m) | Load (L m) | Limit in force (L m) | Peak stick torque (Nm) | Error at cut deadline (mm) | Feasible |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| 1 | 74.55 | 7.54 | 0.178 | 0.667 | 0.700 | 530 | 12.4 | yes |
+| 4 | 52.93 | 4.82 | 0.142 | 0.918 | 0.932 | 765 | 21.6 | yes |
+| 6 | 44.07 | 5.11 | 0.107 | 0.698 | 0.706 | 997 | 33.1 | no |
+| 12 | 33.43 | 6.00 | 0.086 | 0.341 | 0.446 | 1044 | 34.1 | no |
+| 28 | 30.50 | 6.44 | 0.057 | 0.066 | 0.200 | 448 | 15.2 | yes |
+| 40 | 8.50 | 3.58 | 0.036 | 0.239 | 0.300 | 845 | 28.5 | yes |
+| 51 | 7.83 | 5.13 | 0.019 | 0.057 | 0.325 | 1038 | 37.5 | no |
+| 60 | 3.47 | 1.72 | 0.026 | 0.100 | 0.476 | 431 | 14.4 | yes |
+| 70 | 2.64 | 1.34 | 0.021 | 0.128 | 0.576 | 453 | 14.3 | yes |
+| 79 | 1.66 | 1.19 | 0.004 | 0.101 | 0.927 | 409 | 13.9 | yes |
+
+Moving the centre back made the far bottom reachable: the hole now reaches the
+2 % rule, against a 6 % stall at x = 0.15. The load number measured from local
+ground did not keep the stick torque under the deadline limit. Cycle 51 read
+L = 0.057 at 1,038 Nm, as review round 7 warned. With the old load number the
+x = 0.15 run had no infeasible cycle in 100.
+
+Diagnosis (read-only, CPU, 314 recorded GPU strokes over ten jobs, five of
+them infeasible at 961 to 1,044 Nm):
+
+- The heavy strokes put the lip below every earlier lip along the whole run
+  (cycles 4, 6, 12, 40 and 51 of job 12430170, 16 to 28 mm lower). Across all
+  jobs, the 38 such strokes after cycle 1 have a median of 698 Nm and include 4
+  of the 5 infeasible strokes; the other strokes have a median of 484 Nm. The
+  soil under those lips had already moved 22 to 80 mm, so it is not intact soil.
+- As a torque predictor, the new load number is the weakest tested (AUC 0.57);
+  it lets 1 of the 5 infeasible strokes be rejected. The old load number
+  (depth below the original grade) rejects all 5 when the limit rule is
+  replayed, but reads thin late strokes heavy (it would have rejected feasible
+  cycles 52 to 55 here).
+- A hybrid load number rejects all 5 and the fewest feasible strokes (AUC
+  0.94): depth below the original grade when the lip goes at least 5 mm below
+  the lowest earlier lip, otherwise depth below the local ground. Offline
+  rechoices on states 5, 11, 40 and 50 pick lighter strokes that still cut
+  inside the cylinder; states 60 and 70 pick the recorded strokes.
+- Cycle 28: the 45 degree entry started at radius 1.09 m and cut down through
+  the far rim; 7.70 kg fell into the cylinder, 78 % of it from beyond the far
+  wall, while the stroke removed 6.44 kg, only 0.08 kg of it from inside. The
+  score counts the cut but not the soil pushed in.
+- Late strokes never start beyond 0.93 m, although 32 to 37 % of the remaining
+  work lies at radius 0.90 m or more; the hole still passed.
+
+Next steps wait for a user decision on the load number.

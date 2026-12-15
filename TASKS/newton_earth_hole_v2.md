@@ -242,7 +242,11 @@ blockers. Shallow hole at the new centre passed (job 12391940): 7 feasible cycle
 home disk quota, not on soil; rerun as job 12394505 with output on scratch. That rerun used
 all 100 cycles, every one feasible and valid, and stalled near 6 % fill (5.27 % at best). The
 diagnosis found the far bottom corner out of reach of the stroke template at centre x = 0.15, and
-the chooser scoring soil outside the cylinder. Waiting on a user decision about the centre.
+the chooser scoring soil outside the cylinder. The user moved the centre back to x = 0.10 and
+approved the chooser and entry repairs (`f847e79`, review round 7 no blockers). Reruns: shallow
+passed (job 12430169, 14 cycles, 1.89 %, 638 J per kg); deep reached 1.66 % at cycle 79 (job
+12430170) but cycles 6, 12 and 51 missed the cut deadline, so the episode failed. The load
+number measured from local ground reads those strokes light. Waiting on a user decision.
 
 Scope: the terrain-reading heuristic adapted to the cylinder-fit rule and the deeper cut range, run
 as full episodes.
