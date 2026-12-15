@@ -234,8 +234,9 @@ the shallow hole passed again (job 12377311, 8 feasible cycles, 1.88 % fill, 419
 deep hole stopped at cycle 9 on a missed cut deadline (job 12376486, 31.5 mm against 30 mm) with
 27.66 % fill, digging 6.3 kg per stroke. Over all 92 GPU strokes the cut-deadline error follows
 the peak stick torque (0.0313 mm per Nm, correlation 0.955), so the 30 mm limit acts as a stick
-torque limit near 966 Nm of 1,500. Waiting for the user's decision on how to treat that limit
-(open question 4).
+torque limit near 966 Nm of 1,500. The user decided on 2026-12-14: keep the limit and let the
+heuristic react to its measured stick torque, move the hole centre to radius 0.95 m, and let an
+episode continue after an infeasible cycle. A fresh Codex agent is implementing the three.
 
 Scope: the terrain-reading heuristic adapted to the cylinder-fit rule and the deeper cut range, run
 as full episodes.
@@ -418,16 +419,15 @@ the first study.
    further. It fails the adoption rule (rim soil must fall by 30 %).
 2. Closed, 2026-12-14: the user keeps the 0.5 m bed. Batch 4 measured that it raises peak boom
    torque by about 11 % at the deepest cut (energy by 1.4 %). The report states this limit.
-4. The cut-deadline limit. It is reached at 64 % of the stick's torque capacity (see Batch 5).
-   Options: keep 30 mm and let the heuristic react to the measured stick torque (recommended),
-   loosen the limit, or stiffen the controller (ruled out by the global constraints).
-5. Hole centre. A reach map says swing radius 0.95 m (5 cm further out) is the best position for
-   the deepest holes, and the finished cone of every 0.25 m hole meets the machine-side wall at
-   the current 0.90 m. Recommended: move it. The user decides.
-6. Should an episode continue after one infeasible cycle, still counting as failed? Recommended:
-   yes. The user decides.
 3. Scenes per hole and which diameters enter the frozen study. The first study ran three scenes
    per method. Batch 10 freezes this from the measured cost per episode.
+4. Closed, 2026-12-14: the 30 mm cut-deadline limit stays, and the heuristic reacts to the stick
+   torque it measured on its last stroke. The limit is reached at about 966 Nm of the stick's
+   1,500 Nm (see Batch 5).
+5. Closed, 2026-12-14: the hole centre moves to swing radius 0.95 m (x = 0.15 m).
+6. Closed, 2026-12-14: an episode continues after an infeasible cycle, records it and counts as
+   failed. It still stops on invalid physics.
+
 
 ## Review history
 

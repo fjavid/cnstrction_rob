@@ -110,7 +110,7 @@ def next_actions(fields, target, config):
 
 # The taper bounds bites on flat floor sweeps. Its fit to 71 GPU strokes and
 # five probes is weak (5.10 mm RMS error), not a cut-deadline error bound.
-# cylinder_episode's load gate limits strokes at depth. Job 12373525 executed
+# cylinder_episode's adaptive load gate applies at every depth. Job 12373525 executed
 # six strokes ending at 0.61 to 0.62 m (lips 75 to 140 mm under grade, cut
 # errors 13.5 to 25.5 mm). Other near-range ends and deeper near-range lips
 # were not executed on the GPU.
@@ -213,11 +213,9 @@ def cylinder_actions(fields, target, config):
                 largest_bite = float(np.interp(depth, [0., DEEP_BITE_REFERENCE_DEPTH_M],
                                               [LIP_DEPTH_MAX_M, DEEP_BITE_MAX_M]))
                 bites = [largest_bite, *(bite for bite in (.05, .03, .01) if bite < largest_bite)]
-                bounded_lip = max(ground-largest_bite, shoulder-LIP_DEPTH_MAX_M)
-                if bounded_lip >= lower and target["surface_z_m"]-bounded_lip > DEEP_BITE_REFERENCE_DEPTH_M:
-                    # Lighter runs can meet the load gate even when the lip
-                    # already rides above median ground under the 75 mm guard.
-                    bites.extend((-.02, -.05))
+                # Lighter runs can meet the load gate at any depth, including
+                # when the floor or 75 mm guard raises the lip above the median.
+                bites.extend((-.02, -.05))
                 for bite in bites:
                     lip = max(ground-bite, shoulder-LIP_DEPTH_MAX_M, lower)
                     action = dict(zip(ACTION, [yaw, end, run, lip]))

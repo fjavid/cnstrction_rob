@@ -4,20 +4,43 @@ import copy
 import json
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from newton_demo.common import ROOT, write_json
-from newton_demo.earth_hole import dig, heuristic, motion
+from newton_demo.earth_hole import cylinder_episode, dig, heuristic, motion
 from newton_demo.earth_hole.config import load_config
 from newton_demo.earth_hole.cylinder_episode import (choose_stroke, outline_clearance, report,
-    stop_interpretation, stop_reason, terrain_diagnostics, TEMPLATE_LIMIT)
+    stop_interpretation, stop_reason, stroke_load_l_m, terrain_diagnostics, update_load_limit,
+    STICK_TORQUE_TARGET_NM, UNLOADED_STICK_TORQUE_NM, TEMPLATE_LIMIT)
 from newton_demo.earth_hole.metrics import cylinder_fill
 from newton_demo.earth_hole.synthetic import bed_particles
 
 CONFIG = ROOT/"configs/earth_hole_v2/heuristic_shallow.json"
 DEEP = ROOT/"configs/earth_hole_v2/heuristic_deep.json"
+
+
+def test_second_study_centre_moves_without_moving_first_study_or_lip_pilot():
+    for path in (CONFIG, DEEP, ROOT/"configs/earth_hole_v2/scene.json"):
+        config = load_config(path)
+        centre = config["target"]["footprint"]["center_xy_m"]
+        assert centre == [.15, 0.]
+        assert np.linalg.norm(np.array(centre)-config["excavator"]["swing_axis_xy_m"]) == pytest.approx(.95)
+    for path in (ROOT/"configs/earth_hole/pilot.json", ROOT/"configs/earth_hole_v2/lip_pilot.json"):
+        assert load_config(path)["target"]["footprint"]["center_xy_m"] == [.1, 0.]
+
+
+def test_load_limit_drops_immediately_rises_slowly_clips_and_ignores_tiny_loads():
+    assert UNLOADED_STICK_TORQUE_NM == 330.
+    expected = .6*(STICK_TORQUE_TARGET_NM-330)/(900-330)
+    assert update_load_limit(.7, .6, 900.) == pytest.approx(expected)
+    assert update_load_limit(.7, .9, 500.) == pytest.approx(.77)
+    assert update_load_limit(.7, .72, STICK_TORQUE_TARGET_NM) == pytest.approx(.72)
+    assert update_load_limit(.7, .15, 1500.) == .2
+    assert update_load_limit(1.35, 1., 330.) == 1.4
+    assert update_load_limit(.7, .149, 1500.) == .7
 
 
 @pytest.fixture(scope="module")
@@ -30,12 +53,12 @@ def terrain():
 
 def test_floor_region_has_near_lateral_and_far_margins(terrain):
     config, _, _, hole, _ = terrain
-    # Scene centre (0.1, 0), swing axis (-0.8, 0), radius 0.15.
+    # Scene centre (0.15, 0), swing axis (-0.8, 0), radius 0.15.
     # Cell centres lie on the four exact boundaries of the enlarged floor.
-    grid = {"lo": np.array([-.2005, -.2205, 0.]), "spacing": .001, "shape": (522, 442, 1)}
+    grid = {"lo": np.array([-.1505, -.2205, 0.]), "spacing": .001, "shape": (522, 442, 1)}
     weights = heuristic.cylinder_floor_weights(grid, hole["target"], config)
-    assert weights[20, 220] == pytest.approx(.5)   # near x=-0.18, 0.13 beyond -0.05
-    assert weights[500, 220] == pytest.approx(.5)  # far x=0.30, 0.05 beyond 0.25
+    assert weights[20, 220] == pytest.approx(.5)   # near x=-0.13, 0.13 beyond 0.00
+    assert weights[500, 220] == pytest.approx(.5)  # far x=0.35, 0.05 beyond 0.30
     assert weights[300, 20] == pytest.approx(.5)   # lateral y=-0.20
     assert weights[300, 420] == pytest.approx(.5)  # lateral y=+0.20
     assert weights[10, 220] == weights[510, 220] == 0
@@ -55,13 +78,13 @@ def test_clean_cylinder_with_near_heap_selects_apron_run(terrain):
     config, _, _, hole, flat = terrain
     grid = flat["grid"]
     x, y = [grid["lo"][a]+(np.arange(grid["shape"][a])+.5)*grid["spacing"] for a in (0, 1)]
-    heap = (x[:, None] >= -.18) & (x[:, None] < -.07) & (np.abs(y[None, :]) <= .10)
+    heap = (x[:, None] >= -.13) & (x[:, None] < -.02) & (np.abs(y[None, :]) <= .10)
     bottom = hole["target"]["bottom_z_m"]
     fields = synthetic_floor(flat, hole, np.where(heap, bottom+.06, bottom-.02))
     assert not (fields["footprint_weights"]*fields["cylinder_surface_height"]).any()
     chosen, _, reason = choose_stroke(fields, hole, config)
     assert reason is None
-    near = .9-.15
+    near = .95-.15
     assert chosen["action"]["end_radius_m"] < near-.10
     assert chosen["predicted_cut_volume_m3"] > 0
     assert_bounded_choice(chosen, fields, hole, config)
@@ -126,7 +149,7 @@ def test_stopping_uses_pass_metric_per_world_and_requires_settled(fill, expected
     hole = {"passed": fill <= .02, "cylinder_fill_fraction": fill}
     assert stop_reason(hole, True, 1, 8) == expected
     assert stop_reason(hole, False, 1, 8) == "soil_not_settled"
-    assert stop_reason(hole, True, 1, 8, feasible=False) == "cycle_failed"
+    assert stop_reason(hole, True, 1, 8, valid=False) == "cycle_failed"
     if not hole["passed"]:
         assert stop_reason(hole, True, 8, 8) == "cycle_budget"
         assert stop_reason(hole, True, 1, 8, removed_kg=0) == "no_soil_removed"
@@ -200,8 +223,8 @@ def test_rim_heap_does_not_raise_bite_reference_but_remains_in_clearance_profile
     assert profile[:, 1].max() == pytest.approx(grade+.075)
 
 
-@pytest.mark.parametrize("depth,bite,ladder", [(0., .075, [.075, .05, .03, .01]),
-    (.06, .046, [.046, .03, .01]), (.15, .017, [.017, .01, -.02, -.05])])
+@pytest.mark.parametrize("depth,bite,ladder", [(0., .075, [.075, .05, .03, .01, -.02, -.05]),
+    (.06, .046, [.046, .03, .01, -.02, -.05]), (.15, .017, [.017, .01, -.02, -.05])])
 def test_maximum_bite_tapers_with_ground_depth(depth, bite, ladder):
     config = load_config(DEEP)
     initial, masses = bed_particles(config, .02)
@@ -250,8 +273,24 @@ def test_load_gate_rejects_heavy_deep_run_and_selects_light_retry(monkeypatch):
     assert chosen["predicted_cut_volume_m3"] > 0
     assert hole["target"]["surface_z_m"]-light["bottom_z_m"] > .12
     assert len(rejected) == 1 and rejected[0]["action"] == heavy
-    assert rejected[0]["reason"] == "load_at_depth"
+    assert rejected[0]["reason"] == "load_limit"
     assert rejected[0]["load_l_m"] > .70
+
+
+def test_load_gate_applies_at_shallow_depth_and_uses_episode_limit(terrain, monkeypatch):
+    config, _, _, hole, fields = terrain
+    heavy = dict(yaw_rad=0., end_radius_m=.8, run_m=.26, bottom_z_m=.185)
+    light = dict(heavy, bottom_z_m=.23)
+    profile = np.array([[.3, .26], [1.9, .26]])
+    monkeypatch.setattr(heuristic, "next_actions", lambda *args: [(heavy, .26, profile), (light, .26, profile)])
+    assert hole["target"]["surface_z_m"]-heavy["bottom_z_m"] < .12
+    chosen, rejected, reason = choose_stroke(fields, hole, config, load_limit=.3)
+    assert reason is None and chosen["action"] == light
+    assert chosen["load_limit_l_m"] == .3
+    assert chosen["load_l_m"] == stroke_load_l_m(light, fields, hole["target"], config)
+    assert rejected[0]["reason"] == "load_limit" and rejected[0]["load_l_m"] > .3
+    chosen, _, reason = choose_stroke(fields, hole, config, load_limit=1.4)
+    assert reason is None and chosen["action"] == heavy
 
 
 @pytest.mark.parametrize("angle", [27, 30, 34])
@@ -435,7 +474,7 @@ def test_cone_runout_and_floor_cover_ignore_disconnected_lowering(terrain):
     result = terrain_diagnostics(fields, config, path)
     assert result["meets_machine_side_wall"]
     assert result["machine_side_wall_gap_m"] == pytest.approx(0.)
-    assert result["machine_side_runout_m"] == pytest.approx(.45)
+    assert result["machine_side_runout_m"] == pytest.approx(.5)
     assert result["cone_extent_xy_m"][0][1] < .2
     assert result["minimum_soil_depth_under_path_m"] == pytest.approx(.3)
 
@@ -457,3 +496,67 @@ def test_cpu_episode_cli_writes_recomputable_cycle_and_report(tmp_path):
         measured, _ = cylinder_fill(initial["particles"][0], final["particles"][0], masses, load_config(CONFIG, override), final["removed"][0])
         assert measured == row["hole"]
         assert masses.sum() == pytest.approx(masses[~final["removed"][0]].sum()+row["removed_mass_kg"])
+
+
+@pytest.mark.parametrize("passes", [True, False])
+def test_episode_continues_after_infeasible_cycle_and_cli_retains_failure(tmp_path, monkeypatch, passes):
+    from newton_demo.earth_hole import episode, removal, simulate
+
+    config = load_config(CONFIG, {"episode": {"maximum_cycles": 2}})
+    points = np.zeros((1, 1, 3))
+    stub = SimpleNamespace(worlds=1, particles_per_world=1, graph=None, device="cpu", statics=[],
+        settle=lambda seconds: {"positions": points, "velocities": points, "mass": 1.},
+        mpm=SimpleNamespace(check_sparse_grid_rebuild_status=lambda: None))
+    monkeypatch.setattr(episode, "Episode", lambda *args: stub)
+    monkeypatch.setattr(removal, "settled_surfaces", lambda *args: [.26])
+    count, limits = [], []
+    fields = {"final_surface": np.zeros((1, 1)), "initial_surface": np.zeros((1, 1))}
+
+    def fill(*args):
+        passed = passes and len(count) == 2
+        return {"passed": passed, "cylinder_fill_fraction": 0. if passed else .5,
+                "removed_mass_kg": float(len(count))}, fields
+
+    reference = {"pose": np.zeros((1, 4))}
+
+    def choose(fields, hole, config, yaw, load_limit):
+        limits.append(load_limit)
+        return {"action": {"yaw_rad": .1}, "reference": reference,
+                "load_l_m": .4, "load_limit_l_m": load_limit}, [], None
+
+    def dig_step(*args):
+        count.append(1)
+        record = {"particles": points, "history": np.zeros((1, 1, 1)), "final_q": np.zeros((1, 4))}
+        records = {key: record for key in ("dig", "rest_before", "rest_after")}
+        records["hold_references"] = [reference]
+        movement = {"estimated_pump_energy_j": 10., "feasible": len(count) != 1,
+                    "dig": {"peak_delivered_torque_nm": [10., 20., 900., 40.]}, "rests": [{}, {}]}
+        return records, [movement], [{"settled": True, "valid_physics": True}], [1.]
+
+    monkeypatch.setattr(cylinder_episode, "cylinder_fill", fill)
+    monkeypatch.setattr(cylinder_episode, "choose_stroke", choose)
+    monkeypatch.setattr(removal, "dig_step", dig_step)
+    monkeypatch.setattr(episode, "joint_field", lambda *args: np.zeros((1, 4)))
+    monkeypatch.setattr(cylinder_episode, "forward", lambda *args: np.zeros((2, 4)))
+    monkeypatch.setattr(cylinder_episode, "outline_clearance", lambda *args: {"clear": True})
+    monkeypatch.setattr(cylinder_episode, "path_columns", lambda *args: np.zeros((1, 1), dtype=bool))
+    monkeypatch.setattr(cylinder_episode, "terrain_diagnostics", lambda *args: {"minimum_soil_depth_under_path_m": .2})
+    monkeypatch.setattr(simulate, "save_cycle", lambda *args, **kwargs: None)
+    result = cylinder_episode.run_episode(config, tmp_path)
+    assert len(count) == result["cycles_run"] == 2
+    assert result["stop_reason"] == ("hole_passes" if passes else "cycle_budget")
+    assert result["complete"] and not result["task_success"] and result["valid_physics"]
+    assert result["infeasible_cycle_count"] == 1 and result["infeasible_cycles"] == [1]
+    assert "cycle 1 was infeasible" in result["stop_interpretation"]
+    assert "episode counts as failed" in result["terminal"]["stop_interpretation"]
+    assert result["cycles"][0]["stop_reason"] is None
+    after_first = update_load_limit(.7, .4, 900.)
+    assert limits == [.7, after_first]
+    assert result["load_limit_history_l_m"] == [.7, after_first, update_load_limit(after_first, .4, 900.)]
+    assert result["cycles"][0]["peak_stick_torque_nm"] == 900.
+    assert result["cycles"][0]["load_l_m"] == .4
+    assert result["cycles"][0]["load_limit_l_m"] == .7
+    monkeypatch.setattr(sys, "argv", ["cylinder_episode", "--report-only", "--output", str(tmp_path)])
+    with pytest.raises(SystemExit) as status:
+        cylinder_episode.main()
+    assert status.value.code == 1

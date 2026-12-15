@@ -66,6 +66,19 @@ replanning every cycle.
   (R8), and the cycle budget must allow for that.
 - Validity limits stay: numerical validity and feasibility of every cycle.
   These protect the simulation, not the task.
+- User decisions, 2026-12-14, after the first GPU episodes of the heuristic:
+  - The 30 mm limit on the position error at the cut deadline stays. Over 92
+    GPU strokes that error follows the peak stick torque (0.0313 mm per Nm,
+    correlation 0.955), so the limit acts as a stick torque limit near 966 Nm
+    of 1,500 Nm. The heuristic reacts to the stick torque it measured on its
+    last stroke and takes a lighter bite. Later planners need the same
+    knowledge, because the height model does not predict tracking error.
+  - An episode continues after an infeasible cycle. The cycle is recorded and
+    the episode counts as failed. An episode still stops on invalid physics.
+  - The hole centre moves 0.05 m away from the machine, from swing radius 0.90
+    to 0.95 m (x = 0.15 m). A reach map found this the best position for the
+    deepest holes; only the 0.4 m by 0.25 m hole stays 30 to 45 mm short of
+    full reach on the near side.
 - No disposal rule and no dumping (user decisions, 2026-12-13). Dumping is
   treated as a separate problem and is not simulated. A cycle is approach, dig,
   lift. The soil in the lifted bucket is taken out of the simulation (R9).

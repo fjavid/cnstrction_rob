@@ -9,6 +9,7 @@
   },
   "metric": {"height_m": 1.04},
   "target": {
+    "footprint": {"center_xy_m": [0.15, 0.0]},
     "depth_m": 0.25,
     "spoil": null,
     "bottom_margin_m": null,

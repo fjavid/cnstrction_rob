@@ -17,14 +17,41 @@ from .metrics import cylinder_fill
 
 ENERGY_KIND = "quasi-static estimate, not measured consumption"
 TEMPLATE_LIMIT = "reach limit of the stroke template; not a soil result"
-# Job 12358924 (ends 0.68 m and more): all 42 feasible strokes with lips
-# deeper than 0.12 m had load <= 0.70 L m; the stroke that missed its cut
-# deadline had 1.27 L m. The limit is conservative for runs ending nearer the
-# machine: job 12373525 ran two feasible strokes ending at 0.61 to 0.62 m with
-# loads 1.230 and 1.338 L m (cut errors 25.5 and 25.1 mm). This gate rejects them.
-LOAD_AT_DEPTH_MIN_M = .12
-LOAD_AT_DEPTH_MAX = .70  # lip depth [m] times soil above the plate underside [L]
+# User rule, 2026-12-14. The 711 Nm target corresponds to 22 mm cut-deadline
+# error in the supplied GPU deadline fit. The 30 mm gate stays.
+STICK_TORQUE_TARGET_NM = 711.
+# T = 456.66*L + 329.32 Nm on 87 strokes with L >= .15 from jobs
+# 12358923, 12358924, 12373525, 12377311 and 12376486; intercept rounded
+# to 10 Nm. Near-empty strokes span 116 to 542 Nm, so this is a fitted baseline.
+UNLOADED_STICK_TORQUE_NM = 330.
+INITIAL_LOAD_LIMIT_L_M = .70
+MIN_LOAD_LIMIT_L_M, MAX_LOAD_LIMIT_L_M = .20, 1.40
+MIN_UPDATE_LOAD_L_M = .15
+LOAD_LIMIT_GROWTH = 1.10
 LOAD_FORWARD_MARGIN_M = .05
+
+
+def update_load_limit(limit, load, peak_stick_torque_nm):
+    if load < MIN_UPDATE_LOAD_L_M:
+        return limit
+    proposed = load*(STICK_TORQUE_TARGET_NM-UNLOADED_STICK_TORQUE_NM)/max(
+        peak_stick_torque_nm-UNLOADED_STICK_TORQUE_NM, 1.)
+    return float(np.clip(min(proposed, limit*LOAD_LIMIT_GROWTH), MIN_LOAD_LIMIT_L_M, MAX_LOAD_LIMIT_L_M))
+
+
+def stroke_load_l_m(action, fields, target, config):
+    """Lip depth times soil litres above the plate underside in the outer swath."""
+    grid, arm = fields["grid"], config["excavator"]
+    x, y = [grid["lo"][a]+(np.arange(grid["shape"][a])+.5)*grid["spacing"] for a in (0, 1)]
+    outer = dict(config, excavator=dict(arm, bucket_size_m=[arm["bucket_size_m"][0],
+                arm["bucket_size_m"][1]+2*arm["wall_thickness_m"], arm["bucket_size_m"][2]]))
+    band, along = heuristic.strip({"weights": {"x": x, "y": y}}, action["yaw_rad"], outer)
+    swath = (band & (along >= action["end_radius_m"]-LOAD_FORWARD_MARGIN_M)
+             & (along <= action["end_radius_m"]+action["run_m"]))
+    top = np.maximum(fields["final_surface"], target["bottom_z_m"]+fields["cylinder_occupied_height"])
+    underside = action["bottom_z_m"]-arm["wall_thickness_m"]
+    litres = float(np.maximum(top[swath]-underside, 0).sum()*grid["spacing"]**2*1000)
+    return (target["surface_z_m"]-action["bottom_z_m"])*litres
 
 
 def rejection_counts(rejected):
@@ -32,7 +59,13 @@ def rejection_counts(rejected):
     return dict(Counter(row["reason"] for row in rejected))
 
 
-def stop_interpretation(reason, counts, cycle=None):
+def stop_interpretation(reason, counts, cycle=None, infeasible_cycles=()):
+    if infeasible_cycles and reason in ("hole_passes", "cycle_budget"):
+        numbers = [str(i) for i in infeasible_cycles]
+        listed = " and ".join(numbers) if len(numbers) <= 2 else ", ".join(numbers[:-1])+" and "+numbers[-1]
+        failures = f"cycle {listed} was" if len(numbers) == 1 else f"cycles {listed} were"
+        stop = "the cylinder passed" if reason == "hole_passes" else "the cycle budget was exhausted"
+        return f"{stop}, but {failures} infeasible, so the episode counts as failed"
     if reason == "no_feasible_stroke":
         reach = sum(count for gate, count in counts.items() if gate in (
             "reach", "moment_arm", "Unreachable or near-singular tool path",
@@ -42,6 +75,8 @@ def stop_interpretation(reason, counts, cycle=None):
         dominant = max(counts, key=counts.get) if counts else "no candidates"
         return f"stroke candidates rejected mainly by {dominant}; not a soil result"
     if reason == "cycle_failed":
+        # Old ledgers also used this stop for infeasibility. New episodes use it
+        # only for invalid physics; preserve the old ledger's interpretation.
         movement, checks = cycle["motion"], cycle["soil_checks"]
         failures = {failure for phase in [movement["dig"], *movement["rests"]]
                     for failure in phase["failure_reasons"]}
@@ -76,7 +111,7 @@ def outline_clearance(poses, config):
             "clear": floor >= config["motion"]["minimum_floor_clearance_m"] and (wall is None or wall > 0)}
 
 
-def choose_stroke(fields, hole, config, yaw=0.):
+def choose_stroke(fields, hole, config, yaw=0., load_limit=INITIAL_LOAD_LIMIT_L_M):
     """Choose the greatest floor-region volume covered among buildable runs.
 
     Score = dx² sum(floor_fraction * min(remaining_height, bite_height))
@@ -96,11 +131,6 @@ def choose_stroke(fields, hole, config, yaw=0.):
     weights = heuristic.cylinder_floor_weights(grid, hole["target"], config)
     work = weights*remaining
     soil_top = hole["target"]["bottom_z_m"]+remaining
-    load_top = np.maximum(fields["final_surface"],
-                          hole["target"]["bottom_z_m"]+fields["cylinder_occupied_height"])
-    arm = config["excavator"]
-    outer = dict(config, excavator=dict(arm, bucket_size_m=[arm["bucket_size_m"][0],
-                arm["bucket_size_m"][1]+2*arm["wall_thickness_m"], arm["bucket_size_m"][2]]))
     built, best = set(), None
     useful = bool((work > 0).any())
     for action, top, profile in candidates:
@@ -115,16 +145,10 @@ def choose_stroke(fields, hole, config, yaw=0.):
         if volume <= 0:
             rejected.append({**attempt, "reason": "no_predicted_removal"})
             continue
-        lip_depth = hole["target"]["surface_z_m"]-action["bottom_z_m"]
-        if lip_depth > LOAD_AT_DEPTH_MIN_M:
-            outer_band, _ = heuristic.strip(strips, action["yaw_rad"], outer)
-            swath = (outer_band & (along >= action["end_radius_m"]-LOAD_FORWARD_MARGIN_M)
-                     & (along <= action["end_radius_m"]+action["run_m"]))
-            underside = action["bottom_z_m"]-arm["wall_thickness_m"]
-            litres = float(np.maximum(load_top[swath]-underside, 0).sum()*grid["spacing"]**2*1000)
-            if lip_depth*litres > LOAD_AT_DEPTH_MAX:
-                rejected.append({**attempt, "reason": "load_at_depth", "load_l_m": lip_depth*litres})
-                continue
+        load = stroke_load_l_m(action, fields, hole["target"], config)
+        if load > load_limit:
+            rejected.append({**attempt, "reason": "load_limit", "load_l_m": load, "load_limit_l_m": load_limit})
+            continue
         if action["bottom_z_m"] > hole["target"]["bottom_z_m"]+config["search"]["lip_above_bottom_m"][1]+1e-12:
             rejected.append({**attempt, "reason": "lip_above_search_ceiling"})
             continue
@@ -148,6 +172,7 @@ def choose_stroke(fields, hole, config, yaw=0.):
         if best is not None and volume <= best["predicted_cut_volume_m3"]+1e-12:
             continue
         best = {"action": action, "top_z_m": top, "entry_height_m": float(first[1]), "ground_profile_m": profile.tolist(),
+                "load_l_m": load, "load_limit_l_m": load_limit,
                 "planned_plate_intrusion_m": intrusion, "reference_clearance": clearance,
                 "predicted_cut_volume_m3": volume, "reference": reference}
     if best is not None:
@@ -158,8 +183,8 @@ def choose_stroke(fields, hole, config, yaw=0.):
     return None, rejected, "no_feasible_stroke" if useful else "no_removable_soil"
 
 
-def stop_reason(hole, settled, cycles, budget, *, feasible=True, valid=True, removed_kg=None):
-    if not feasible or not valid:
+def stop_reason(hole, settled, cycles, budget, *, valid=True, removed_kg=None):
+    if not valid:
         return "cycle_failed"
     if not settled:
         return "soil_not_settled"
@@ -231,9 +256,14 @@ def report(output):
     counts = rejection_counts(terminal["rejected_candidates"]) if terminal else {}
     complete = reason is not None
     valid = all(row["valid_physics"] and row["feasible"] for row in rows)
+    infeasible = [row.get("cycle", i) for i, row in enumerate(rows, 1) if not row["feasible"]]
+    load_history = ([run["initial_load_limit_l_m"]]+[row["next_load_limit_l_m"] for row in rows]
+                    if "initial_load_limit_l_m" in run else [])
     result = {"method": "cylinder_heuristic", "worlds": 1, "complete": complete,
               "stop_reason": reason or "partial_saved_cycles", "cycles_run": len(rows),
-              "stop_interpretation": stop_interpretation(reason or "partial_saved_cycles", counts, rows[-1] if rows else None),
+              "stop_interpretation": stop_interpretation(reason or "partial_saved_cycles", counts, rows[-1] if rows else None, infeasible),
+              "infeasible_cycle_count": len(infeasible), "infeasible_cycles": infeasible,
+              "load_limit_history_l_m": load_history,
               "rejected_candidate_counts": counts,
               "cycle_budget": run["config"]["episode"]["maximum_cycles"], "cycles": rows,
               "final_hole": final, "feasible": all(row["feasible"] for row in rows),
@@ -270,11 +300,13 @@ def run_episode(config, output):
     hole, fields = cylinder_fill(initial_points[0], initial_points[0], masses, config, removed[0])
     (output/"cycles").mkdir()
     write_json(output/"episode.json", finite_json({"config": config, "initial_hole": hole,
+                "initial_load_limit_l_m": INITIAL_LOAD_LIMIT_L_M,
                 "captured_graph_used": episode.graph is not None, "device": str(episode.device),
                 "particles_per_world": episode.particles_per_world, "energy_kind": ENERGY_KIND}))
     np.savez_compressed(output/"initial_state.npz", particles=initial_points, particle_mass=initial["mass"])
     path = np.zeros(fields["final_surface"].shape, dtype=bool)
     yaw, rejected, row = 0., [], None
+    load_limit, infeasible_cycles = INITIAL_LOAD_LIMIT_L_M, []
     speed = np.linalg.norm(initial["velocities"][0], axis=1)
     # Initial settling is the established 0.6 s setup. The stop requires a settled
     # post-removal state; unsettled untouched soil must not prevent the first cut.
@@ -283,11 +315,13 @@ def run_episode(config, output):
     for index in range(budget):
         if reason:
             break
-        chosen, rejected, reason = choose_stroke(fields, hole, config, yaw)
+        chosen, rejected, reason = choose_stroke(fields, hole, config, yaw, load_limit)
         if chosen is None:
             break
         reference = chosen.pop("reference")
         records, metrics, checks, kg = dig_step(episode, [reference], removed)
+        peak_stick_torque = float(metrics[0]["dig"]["peak_delivered_torque_nm"][2])
+        load_limit = update_load_limit(load_limit, chosen["load_l_m"], peak_stick_torque)
         episode.mpm.check_sparse_grid_rebuild_status()
         after = records["rest_after"]
         hole, fields = cylinder_fill(initial_points[0], after["particles"][0], masses, config, removed[0])
@@ -299,13 +333,16 @@ def run_episode(config, output):
         clearance = outline_clearance(np.concatenate(actual_poses), config)
         path |= path_columns(reference["pose"], fields, config) | path_columns(actual_poses[0], fields, config)
         feasible = metrics[0]["feasible"] and clearance["clear"]
+        if not feasible:
+            infeasible_cycles.append(index+1)
         reason = stop_reason(hole, checks[0]["settled"], index+1, budget,
-                             feasible=feasible, valid=checks[0]["valid_physics"], removed_kg=float(kg[0]))
+                             valid=checks[0]["valid_physics"], removed_kg=float(kg[0]))
         row = {"cycle": index+1, "world": 0, **chosen, "rejected_candidates": rejected,
                "hole": hole, "cylinder_fill_fraction": hole["cylinder_fill_fraction"],
                "removed_mass_kg": float(kg[0]), "cumulative_removed_mass_kg": hole["removed_mass_kg"],
                "estimated_pump_energy_j": metrics[0]["estimated_pump_energy_j"], "energy_kind": ENERGY_KIND,
                "motion": metrics[0], "soil_checks": checks[0], "feasible": feasible,
+               "peak_stick_torque_nm": peak_stick_torque, "next_load_limit_l_m": load_limit,
                "valid_physics": checks[0]["valid_physics"], "actual_clearance": clearance,
                "terrain": terrain_diagnostics(fields, config, path), "stop_reason": reason}
         # Commit the small cycle ledger before compression, plotting or the next step.
@@ -323,7 +360,7 @@ def run_episode(config, output):
         yaw = chosen["action"]["yaw_rad"]
     write_json(output/"terminal.json", {"stop_reason": reason or "cycle_budget", "rejected_candidates": rejected,
                "rejected_candidate_counts": rejection_counts(rejected),
-               "stop_interpretation": stop_interpretation(reason or "cycle_budget", rejection_counts(rejected), row)})
+               "stop_interpretation": stop_interpretation(reason or "cycle_budget", rejection_counts(rejected), row, infeasible_cycles)})
     return report(output)
 
 
@@ -337,7 +374,8 @@ def main():
     result = report(args.output) if args.report_only else run_episode(load_config(args.config, args.override), args.output)
     print(json.dumps({key: result[key] for key in ("complete", "stop_reason", "cycles_run", "task_success",
         "estimated_energy_per_kg_removed_j", "terrain")}, indent=2))
-    # Failure to excavate the cylinder is a result. An invalid cycle is a failed run.
+    # Failure to excavate is a result. Any infeasible or invalid cycle is a failed run,
+    # even if a later cycle passes the cylinder.
     raise SystemExit(0 if result["feasible"] and result["valid_physics"] else 1)
 
 

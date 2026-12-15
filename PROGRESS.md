@@ -3492,6 +3492,12 @@ staged, committed or pushed.
 
 ### Batch 5: cylinder heuristic episodes, 2026-12-14
 
+The current rule is recorded under "Three user decisions, 2026-12-14"
+at the end of this entry. It supersedes the old 0.12 m load-gate step,
+fixed 0.70 L m limit, 0.1 m episode centre and infeasible-cycle stop
+described in the historical records below. Recorded GPU results stay
+unchanged. The taper still uses 0.12 m as its reference depth.
+
 **GPU result, shallow hole, 2026-12-14 (Narval job 12358923, one A100, 1 h 45 min,
 exit 0, commit `47dff34`).** Hole 0.3 m by 0.10 m, blunt lip, one world,
 547,200 particles, captured graph. The 121 CPU tests passed on Narval in
@@ -4346,3 +4352,315 @@ GPU graphs, GPU memory and episode timing, actual EGL video encoding, and
 complete full-resolution 16/60-cycle episodes remain unverified on this Mac.
 The three successful full-resolution CPU strokes do not establish a general
 feasible envelope. The depth-dependent bite and cycle budgets remain provisional.
+
+#### Three user decisions, 2026-12-14
+
+This is the current cylinder heuristic rule. It supersedes the earlier
+0.12 m load-gate step and fixed 0.70 L m limit in this entry. The recorded
+GPU results and offline choices above describe the old code and old centre.
+They are preserved as historical evidence.
+
+The 30 mm cut-deadline limit stays. Each episode starts with a load limit
+of 0.70 L m. At every lip depth, `choose_stroke` rejects a larger load with
+reason `load_limit`. `stroke_load_l_m` computes the load for both candidates
+and the replay below. Load is lip depth under original grade in metres
+times soil litres above the plate underside. The swath spans the outer
+bucket width, from end radius minus 0.05 m to the level-run start. Its top
+is the larger of final_surface and bottom plus cylinder_occupied_height.
+It includes heaps above grade.
+
+After an executed stroke with load L >= 0.15 L m and peak stick torque T,
+the proposed limit is `L * (711 - 330) / max(T - 330, 1)`. A lower proposal
+takes effect immediately. A higher proposal rises by at most 10% of the
+current limit. Clip the result to [0.20, 1.40] L m. Ignore updates for
+L < 0.15 L m. The measured torque is index 2 of
+`motion.dig.peak_delivered_torque_nm`, ordered swing, boom, stick, bucket.
+The target is 711 Nm, corresponding to 22 mm in the supplied deadline fit.
+The taper remains `np.interp(depth, [0, 0.12], [0.075, 0.017])`.
+The 75 mm guard, enlarged floor, ceiling, entry, plate and motion gates stay.
+The 20 and 50 mm lips above median ground are now tried at every depth,
+including when the floor or 75 mm guard raises the lip. All gates still apply.
+
+Each cycle records `load_limit_l_m`, `load_l_m`, `peak_stick_torque_nm` and
+`next_load_limit_l_m`. The summary's `load_limit_history_l_m` starts with
+0.70, then holds the limit after each executed cycle. Historical ledgers
+without these measurements have an empty history when reported again.
+
+The second-study scene centre is [0.15, 0.0] m. It is 0.05 m farther from
+the machine, at swing radius 0.95 m. Shallow and deep episode configs
+inherit it. An infeasible cycle with valid physics is saved and the episode
+continues. Invalid physics still stops immediately as `cycle_failed`, with
+the wording "a simulation validity failure, not a soil result". Passing,
+budget, no stroke, no soil removed and unsettled-soil stops retain their
+rules. `task_success` still needs a pass and every cycle feasible and valid.
+The summary records `infeasible_cycle_count` and `infeasible_cycles`.
+A pass or budget stop after infeasible cycles names those cycles and says
+the episode counts as failed. Its process exit remains nonzero.
+
+#### Unloaded torque fit and replay
+
+All 100 strokes from the five saved jobs were recomputed from their own
+pre-stroke particle states and recorded configs at centre [0.1, 0.0] m.
+The first stroke uses initial_state.npz. Each later stroke uses the previous
+state_NNN.npz, including its removed mask. No saved result was changed.
+The first 76 loads match the preceding load analysis exactly.
+
+On all 87 strokes with L >= 0.15 L m, ordinary least squares gives
+`T = 456.663841 * L + 329.318314` Nm. Correlation is 0.715386 and RMS
+residual is 114.804 Nm. Use the intercept rounded to 10 Nm: **T0 = 330 Nm**.
+The 250 Nm fallback was not used. This is an empirical baseline, not a
+direct unloaded-stroke measurement. There are no zero-load strokes.
+The 13 near-empty strokes all come from job 12358924. Their loads range
+from 0.043687 to 0.148280 L m. Torque ranges from 116.3 to 541.9 Nm,
+with mean 260.0 and median 207.1 Nm. This spread limits the physical meaning
+of a single unloaded torque. The fitted slope and intercept still support
+the requested linear feedback baseline without tuning it to replay outcomes.
+
+Each job restarts the replay limit at 0.70 L m. Every recorded (L, T) pair
+updates it, even if that stroke would have been rejected. These tables
+test the update rule on measured sequences. They do not predict the soil,
+torques or success of a different episode. No choices were recomputed on
+old-centre soil with the new centre.
+
+| Job | Inside / executed | Outside cycles |
+| --- | ---: | --- |
+| shallow 12358923 | 16 / 16 | none |
+| deep 12358924 | 56 / 60 | 1, 30, 52, 60 |
+| shallow 12373525 | 3 / 7 | 4, 5, 6, 7 |
+| shallow 12377311 | 6 / 8 | 5, 6 |
+| deep 12376486 | 3 / 9 | 1, 2, 6, 7, 8, 9 |
+
+For deep job 12376486, the limit falls from 0.931700 to 0.627538 after
+cycle 4. It is 0.401971 before cycle 9, which carried 0.689994 L m.
+The requested reduction before cycle 9 occurs. Shallow job 12377311 loses
+2 of 8 executed strokes, or 25%. That is a material share, so the replay
+does not establish the requested small-share condition. The rule is unchanged.
+Cycle 4's 865.2 Nm lowers its limit to 0.632787. The next two recorded
+loads exceed the limit while it recovers by 10% per stroke.
+
+The exact load recomputation also finds 0.704319 L m for cycle 3 of job
+12376486, with a 137.053 mm lip depth. Its pre-cycle fill reproduces the
+ledger exactly. Thus the earlier statement that every deep lip in that
+job was within 0.70 needs this small exception. The current replay uses
+the recomputed values without rounding at the gate.
+
+Job 12358923. 16/16 executed strokes inside the replayed limit.
+
+| Cycle | Limit before (L m) | Executed load (L m) | Stick torque (Nm) | Inside |
+| ---: | ---: | ---: | ---: | --- |
+| 1 | 0.700000 | 0.657669 | 563.5 | yes |
+| 2 | 0.770000 | 0.504841 | 482.1 | yes |
+| 3 | 0.847000 | 0.393534 | 455.7 | yes |
+| 4 | 0.931700 | 0.277292 | 422.4 | yes |
+| 5 | 1.024870 | 0.237286 | 398.8 | yes |
+| 6 | 1.127357 | 0.351520 | 444.6 | yes |
+| 7 | 1.168986 | 0.295261 | 368.6 | yes |
+| 8 | 1.285885 | 0.404862 | 441.6 | yes |
+| 9 | 1.382258 | 0.382339 | 397.0 | yes |
+| 10 | 1.400000 | 0.414575 | 396.4 | yes |
+| 11 | 1.400000 | 0.401644 | 366.4 | yes |
+| 12 | 1.400000 | 0.384143 | 306.0 | yes |
+| 13 | 1.400000 | 0.216916 | 339.5 | yes |
+| 14 | 1.400000 | 0.411364 | 370.7 | yes |
+| 15 | 1.400000 | 0.620950 | 565.9 | yes |
+| 16 | 1.002868 | 0.373369 | 270.2 | yes |
+
+Job 12358924. 56/60 executed strokes inside the replayed limit.
+
+| Cycle | Limit before (L m) | Executed load (L m) | Stick torque (Nm) | Inside |
+| ---: | ---: | ---: | ---: | --- |
+| 1 | 0.700000 | 0.703233 | 607.4 | no |
+| 2 | 0.770000 | 0.657811 | 501.3 | yes |
+| 3 | 0.847000 | 0.427149 | 609.5 | yes |
+| 4 | 0.582329 | 0.432421 | 545.3 | yes |
+| 5 | 0.640562 | 0.391791 | 452.2 | yes |
+| 6 | 0.704618 | 0.286218 | 532.6 | yes |
+| 7 | 0.538292 | 0.313323 | 465.4 | yes |
+| 8 | 0.592121 | 0.163642 | 385.4 | yes |
+| 9 | 0.651333 | 0.563891 | 701.6 | yes |
+| 10 | 0.578189 | 0.236717 | 443.0 | yes |
+| 11 | 0.636008 | 0.382690 | 612.1 | yes |
+| 12 | 0.516810 | 0.232981 | 418.7 | yes |
+| 13 | 0.568491 | 0.126849 | 155.2 | yes |
+| 14 | 0.568491 | 0.043687 | 207.1 | yes |
+| 15 | 0.568491 | 0.202362 | 447.5 | yes |
+| 16 | 0.625340 | 0.197203 | 495.4 | yes |
+| 17 | 0.454303 | 0.215211 | 454.5 | yes |
+| 18 | 0.499733 | 0.072095 | 195.3 | yes |
+| 19 | 0.499733 | 0.413585 | 760.9 | yes |
+| 20 | 0.365665 | 0.224505 | 485.1 | yes |
+| 21 | 0.402231 | 0.148280 | 541.9 | yes |
+| 22 | 0.402231 | 0.225521 | 432.7 | yes |
+| 23 | 0.442455 | 0.215425 | 548.0 | yes |
+| 24 | 0.376528 | 0.246766 | 417.3 | yes |
+| 25 | 0.414181 | 0.109741 | 131.8 | yes |
+| 26 | 0.414181 | 0.044808 | 116.3 | yes |
+| 27 | 0.414181 | 0.071943 | 189.5 | yes |
+| 28 | 0.414181 | 0.123935 | 500.2 | yes |
+| 29 | 0.414181 | 0.144669 | 313.1 | yes |
+| 30 | 0.414181 | 0.536015 | 801.0 | no |
+| 31 | 0.433600 | 0.190558 | 456.8 | yes |
+| 32 | 0.476960 | 0.349988 | 638.9 | yes |
+| 33 | 0.431615 | 0.196414 | 360.9 | yes |
+| 34 | 0.474777 | 0.464397 | 596.2 | yes |
+| 35 | 0.522255 | 0.175009 | 323.4 | yes |
+| 36 | 0.574480 | 0.174082 | 371.2 | yes |
+| 37 | 0.631928 | 0.400358 | 496.0 | yes |
+| 38 | 0.695121 | 0.146747 | 287.3 | yes |
+| 39 | 0.695121 | 0.497016 | 775.5 | yes |
+| 40 | 0.425051 | 0.183910 | 291.1 | yes |
+| 41 | 0.467556 | 0.107491 | 258.5 | yes |
+| 42 | 0.467556 | 0.263694 | 442.8 | yes |
+| 43 | 0.514312 | 0.447889 | 760.4 | yes |
+| 44 | 0.396437 | 0.259649 | 379.7 | yes |
+| 45 | 0.436081 | 0.370678 | 602.0 | yes |
+| 46 | 0.479689 | 0.105933 | 189.8 | yes |
+| 47 | 0.479689 | 0.194086 | 311.7 | yes |
+| 48 | 0.527658 | 0.396207 | 717.3 | yes |
+| 49 | 0.389729 | 0.122582 | 294.6 | yes |
+| 50 | 0.389729 | 0.280137 | 535.5 | yes |
+| 51 | 0.428702 | 0.165188 | 403.4 | yes |
+| 52 | 0.471573 | 0.548127 | 678.4 | no |
+| 53 | 0.518730 | 0.209532 | 312.1 | yes |
+| 54 | 0.570603 | 0.240752 | 483.7 | yes |
+| 55 | 0.596644 | 0.323804 | 540.2 | yes |
+| 56 | 0.586972 | 0.232283 | 393.3 | yes |
+| 57 | 0.645669 | 0.289684 | 448.8 | yes |
+| 58 | 0.710236 | 0.274340 | 403.2 | yes |
+| 59 | 0.781259 | 0.698389 | 626.7 | yes |
+| 60 | 0.859385 | 1.270564 | 975.4 | no |
+
+Job 12373525. 3/7 executed strokes inside the replayed limit.
+
+| Cycle | Limit before (L m) | Executed load (L m) | Stick torque (Nm) | Inside |
+| ---: | ---: | ---: | ---: | --- |
+| 1 | 0.700000 | 0.698793 | 606.7 | yes |
+| 2 | 0.770000 | 0.719379 | 502.3 | yes |
+| 3 | 0.847000 | 0.454890 | 504.5 | yes |
+| 4 | 0.931700 | 0.942466 | 776.3 | no |
+| 5 | 0.804526 | 0.918531 | 717.9 | no |
+| 6 | 0.884979 | 1.337703 | 814.8 | no |
+| 7 | 0.973477 | 1.229917 | 805.3 | no |
+
+Job 12377311. 6/8 executed strokes inside the replayed limit.
+
+| Cycle | Limit before (L m) | Executed load (L m) | Stick torque (Nm) | Inside |
+| ---: | ---: | ---: | ---: | --- |
+| 1 | 0.700000 | 0.698793 | 606.7 | yes |
+| 2 | 0.770000 | 0.719379 | 501.2 | yes |
+| 3 | 0.847000 | 0.451605 | 512.1 | yes |
+| 4 | 0.931700 | 0.888833 | 865.2 | yes |
+| 5 | 0.632787 | 0.828251 | 711.7 | no |
+| 6 | 0.696066 | 0.805099 | 586.0 | no |
+| 7 | 0.765672 | 0.740140 | 539.4 | yes |
+| 8 | 0.842240 | 0.651886 | 493.0 | yes |
+
+Job 12376486. 3/9 executed strokes inside the replayed limit.
+
+| Cycle | Limit before (L m) | Executed load (L m) | Stick torque (Nm) | Inside |
+| ---: | ---: | ---: | ---: | --- |
+| 1 | 0.700000 | 0.702400 | 569.2 | no |
+| 2 | 0.770000 | 0.810437 | 610.9 | no |
+| 3 | 0.847000 | 0.704319 | 564.6 | yes |
+| 4 | 0.931700 | 0.592264 | 689.6 | yes |
+| 5 | 0.627538 | 0.627257 | 725.6 | yes |
+| 6 | 0.604131 | 0.666522 | 851.7 | no |
+| 7 | 0.486740 | 0.588935 | 944.0 | no |
+| 8 | 0.365428 | 0.693523 | 816.7 | no |
+| 9 | 0.401971 | 0.689994 | 960.9 | no |
+
+#### Centre dependencies and recorded results
+
+Batch 4's bed benchmark and floor check were measured with centre
+[0.1, 0.0] m. All five heuristic GPU jobs also used that centre:
+12358923, 12358924, 12373525, 12377311 and 12376486. Their timing,
+feasibility and fill results do not qualify episodes at the new centre.
+
+The floor check in bed.py reads scene.json, but its preparation box,
+ground profile and deepest stroke use the machine axis and fixed
+END_RADIUS_M and RUN_M. The full-cycle benchmark in benchmark.py also
+uses a fixed machine-relative action from removal.py. Moving the target
+does not move those physical strokes. The pit bounds and every reference
+array are identical at the two centres in the CPU audit. The stored
+Batch 4 measurements retain their provenance. They do not test new-centre
+heuristic paths. These modules were not edited.
+
+The first-study pilot.json keeps [0.1, 0.0] m. The second-study lip_pilot.json
+extends that pilot and deliberately keeps [0.1, 0.0] m too. Its existing
+0.90 m swing-radius assertions remain correct. Another inheritance exception
+is configs/earth_hole_v2/target.json. It extends the first-study target,
+not scene.json, and still has [0.1, 0.0] m. It is outside the allowed edits.
+Thus not every file under configs/earth_hole_v2 inherits the scene centre.
+
+cylinder_check.py reads the centre from its supplied config and offsets
+relative to it. It has no fixed 0.1 m centre. Its existing tests and documented
+command use target.json and retain the old centre. All eight synthetic
+scenario outcomes also match expectations when supplied the new shallow
+config at [0.15, 0.0] m. This check constructs particles without simulating
+soil. A full new-centre grid-offset sweep was not run. The heuristic tests
+now pin both centres and shift the floor-boundary and runout assertions.
+
+The GPU reruns still need to establish cylinder clearance, deep toe removal,
+heap return during curl, feasibility, valid physics, 30 mm deadlines and
+timing over whole episodes. The replay does not establish those results.
+The coarse CPU episode below is code-path evidence only.
+
+#### Coarse CPU episode at the new centre
+
+The shallow episode at [0.15, 0.0] m ran to its own stop with the unchanged
+16-cycle budget. It used 19,200 particles, 0.04 m spacing, 10 MPM iterations
+and no particle video. It passed after 2 cycles at 1.887677% fill and exited
+0. Both cycles were feasible with valid physics. Total removal was
+9.386667 kg. This is code-path evidence only, not a physical qualification.
+
+| Cycle | Fill (%) | Removed (kg) | Load (L m) | Limit before (L m) | Stick torque (Nm) | Limit after (L m) | Cut error (mm) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 15.629728 | 5.973333 | 0.691667 | 0.700000 | 244.930 | 0.770000 | 3.906 |
+| 2 | 1.887677 | 3.413333 | 0.722623 | 0.770000 | 192.752 | 0.847000 | 3.337 |
+
+The CPU runner bypasses only Episode's CUDA assertion in memory. No source
+outside the allowed files was changed. All other assertions stay active.
+The final-code candidates exactly match those used for both coarse strokes.
+Every saved fill, load, torque-index reading, limit update and energy sum
+recomputes exactly. Report-only preserves the summary and exits 0.
+No full-resolution soil simulation ran. No new-centre choice was made on
+old-centre GPU soil.
+
+#### Validation of the three decisions
+
+The requested seven-file pytest selection from heuristic_shallow.sbatch
+returned 131 passed, 3 deselected and the one known HEAD failure in
+1758.30 s. It exited 1. The failure is
+`tests/test_earth_hole_robot.py::test_controller_matches_the_cpu_reference_on_its_own_clock`.
+Its actuator energy sum differs by 2.50349785e-7 J, or 3.08270496e-9
+relative, against the 1e-9 tolerance. That test and its implementation
+are unchanged. No new test failure was introduced.
+
+The final heuristic-only check, excluding its CPU episode test, passed
+60 tests in 456.67 s. The full suite includes that CPU episode test too.
+The focused rule, centre, ladder, stopping and stub-episode check passed
+14 tests in 2.66 s. The stub executes an infeasible cycle followed by a
+pass or budget stop. Both summaries retain failure, list cycle 1, record
+the load history and exit 1 through the report-only CLI.
+
+All 64 first-study compatibility cases match HEAD `15a7b53` bit for bit.
+The six first-study functions in heuristic.py are unchanged. All 100
+replay rows satisfy the specified update rule. No rounding is used at
+the gate. `git diff --check` passes.
+
+The supplied venv312 Python and cache-variable pattern were used.
+The only pytest command addition was `--basetemp` under the scratch root.
+The CPU-only standalone runner bypassed the CUDA assertion in memory;
+this departure is described with the coarse result above. The requested
+small-share replay condition is not established: 25% of job 12377311's
+executed strokes are outside the limit. No rule was tuned to hide it.
+The target.json inheritance exception is recorded in the centre audit.
+
+Scripts, the fit, complete replay tables, centre checks, first-study
+comparison files, CPU episode, test logs and reviewer prompt are under
+`/private/tmp/claude-501/-Users-farhad-work-personal-cnstrction-rob/12ca5789-bd36-4f6c-99e4-72e513010395/scratchpad/codex/b5_fix5/`.
+Only the eight allowed implementation, config, test and documentation
+files changed in this work. The orchestrator's existing task and spec
+edits were left alone. Results were read only. No remote machine was
+contacted and no package was installed. Nothing was staged, committed
+or pushed. Full-resolution GPU evidence remains outstanding as listed above.
