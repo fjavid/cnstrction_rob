@@ -5028,3 +5028,40 @@ on the same input; metadata differs only in creation time. No controller,
 soil, chooser or config behavior changed in this follow-up. CUDA capture,
 full-resolution restart fairness and independent terminal soil times in a
 multi-world batch retain the limitations already stated above.
+
+### GPU replay of the overloaded deep strokes, 2026-12-15
+
+Narval job 12466462 (A100, 1 h 24 min, exit 0) ran the CPU selection first:
+153 passed, 3 deselected. It then restarted from saved soil states of deep job
+12430170 and ran the recorded actions of cycles 6, 12, 51 and 60 once in PD
+with fixed times and once in flow mode with stretching times. Output is in
+`results/earth_hole_v2/replay_strokes_12466462/` (125 files, copy verified).
+The restart is approximate: it keeps particle positions and the removed mask,
+starts the arm at park and rests the bed for 1 s.
+
+| Cycle | Recorded cut error mm | PD cut error mm | Flow cut error mm | PD peak stick Nm | Flow peak stick Nm | PD removed kg | Flow removed kg | PD energy J | Flow energy J |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 6 | 33.1 | 33.1 | 3.6 | 983 | 992 | 5.18 | 5.74 | 2741 | 2854 |
+| 12 | 34.1 | 31.7 | 4.4 | 1048 | 1098 | 5.85 | 6.29 | 2944 | 2990 |
+| 51 | 37.5 | 35.4 | 4.7 | 982 | 1202 | 5.05 | 5.62 | 3060 | 3150 |
+| 60 | 14.4 | 14.7 | 1.5 | 431 | 453 | 1.82 | 1.88 | 2514 | 2539 |
+
+The PD reruns land within 2.4 mm of the recorded errors and fail cycles 6, 12
+and 51 on `deadline_missed` again, so the restart is fair. In flow mode all
+four strokes are feasible and valid, with maximum tracking error 5.0 mm or
+less. The clock rate never dropped below 1 and the pump scale never below 1:
+the lip error stayed under the 10 mm threshold, so phase times stayed at
+2.5, 3 and 3 s. The stiffer servo alone removed the misses. No torque,
+pressure or flow limit was reached in either mode.
+
+Chatter check on the stick during the cut: the joint speed never changes sign
+in either mode. Torque ripple above about 20 Hz is larger in flow mode (8 to
+11 Nm RMS against 2 to 6 Nm in PD, peak to peak up to 202 Nm against 115 Nm),
+with its dominant content at 10 to 18 Hz in both modes, which points to the
+soil rather than the servo. I judge this acceptable and keep the position
+gain at 400/s.
+
+The 1 s rest before each stroke reports `unaccounted_soil_momentum` in both
+modes (momentum residual fraction about 5e8 over a near-zero reference,
+kinetic energy 9e-7 J, bed settled). This is a restart artifact of starting
+from zero particle velocities; the strokes themselves report valid physics.

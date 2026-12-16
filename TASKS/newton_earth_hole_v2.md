@@ -247,7 +247,12 @@ the chooser scoring soil outside the cylinder. The user moved the centre back to
 approved the chooser and entry repairs (`f847e79`, review round 7 no blockers). Reruns: shallow
 passed (job 12430169, 14 cycles, 1.89 %, 638 J per kg); deep reached 1.66 % at cycle 79 (job
 12430170) but cycles 6, 12 and 51 missed the cut deadline, so the episode failed. The load
-number measured from local ground reads those strokes light. Waiting on a user decision.
+number measured from local ground reads those strokes light. The user chose flow-controlled
+valves and stretching phase times for this study (`0744db3`, review round 8 no blockers). The
+GPU replay (job 12466462) restarted cycles 6, 12, 51 and 60 from saved soil. PD reproduced the
+recorded cut errors (33.1, 31.7, 35.4 and 14.7 mm against 33.1, 34.1, 37.5 and 14.4 mm) and
+failed the same three strokes. Flow mode cut errors were 3.6, 4.4, 4.7 and 1.5 mm, all feasible
+and valid, at nominal phase times. Full episodes in flow mode are next.
 
 Scope: the terrain-reading heuristic adapted to the cylinder-fit rule and the deeper cut range, run
 as full episodes.
