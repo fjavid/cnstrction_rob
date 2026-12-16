@@ -4948,3 +4948,83 @@ them infeasible at 961 to 1,044 Nm):
   work lies at radius 0.90 m or more; the hole still passed.
 
 Next steps wait for a user decision on the load number.
+
+### Flow valves and elastic phase times, 2026-12-15
+
+Implemented an opt-in speed servo and per-world device progress clock for
+second-study shallow/deep heuristic configs. The default PD control kernel
+and its pressure/work bookkeeping remain unchanged. Position correction
+is 400/s; the clock slows between 10 and 20 mm lip error and each motion
+phase has a 2x nominal duration cap. Actual and nominal phase durations
+are recorded in motion metrics and cycle ledgers. Earlier bed, lip and
+first-study configs retain PD. The chooser and load gate were not changed.
+
+A pure 1000 Nm external stick torque gives 2.322 mm steady lip lag in the
+new mode versus 20.107 mm in PD at the test pose; the latter matches its
+analytical joint lag. Both 1.25 ms and 0.625 ms rigid steps settle without
+sustained oscillation. The sampled rigid model remains stable at twice the
+chosen position gain over 1364 replay-path poses. Unloaded timing remains
+nominal. A blocked world stalls and fails at 2x while an independent world's
+clock finishes at 1x. Nine focused CPU tests pass. All 64 first-study
+compatibility cases and the deterministic 960-row PD cycle history and
+metrics match HEAD ec6c36a bit for bit. Full-resolution coupled stability
+and CUDA graph replay are not established by these CPU checks.
+
+Added `replay_strokes.py` and the Narval replay job for paired PD/flow runs
+of deep cycles 6, 12, 51 and light control 60. It restores particle positions
+and removal flags, parks at the previous yaw, rests for 1 s and runs the
+recorded action and entry angle. The output explicitly calls this an
+approximate restart and reports the original PD cut error for comparison.
+No GPU job was submitted and no new physical result is claimed.
+
+The matched 19,200-particle CPU coarse stroke completed with feasible, valid
+physics in both modes. PD versus flow cut error is 3.588/0.456 mm, maximum
+tracking error 13.841/2.035 mm, peak stick torque 278.043/323.018 Nm, removed
+mass 5.867/5.440 kg and estimated energy 2259.886/2255.311 J. All three phase
+times remain nominal at 2.5/3.0/3.0 s, with two additional 1 s removal holds.
+The PD dig and post-removal particle/state/history arrays and metrics match
+HEAD ec6c36a exactly. Final-code metrics recompute exactly from both saved
+histories. This is code-path evidence only. The nine focused tests pass;
+CUDA graph execution and the full-resolution GPU replay remain unverified.
+
+One integration fix is pending permission to extend the file scope:
+`simulate.py` cannot currently plot/export a stretched cycle because it
+subtracts arrays of actual and nominal length. The 1601-versus-801 sample
+failure and a tested in-memory repair are in the evidence folder. The
+prepared patch has not changed the out-of-scope file. The standalone replay
+module avoids that plotting path; the full cylinder-episode integration
+must not be marked ready yet. Finished worlds also hold on the shared soil
+clock while slower worlds finish, so clock independence does not imply
+independent terminal soil times in a multi-world batch.
+
+The full Batch 5 CPU selection plus the initially collected seven execution
+tests completed with 147 passed, 3 deselected and only the known controller
+energy-sum failure (2.50349785e-7 J) in 1954.88 s. The final nine-test execution
+file is checked separately. The one-cycle CLI episode matches the standalone
+flow result and writes the new phase-duration ledger. A coarse replay-restore
+check also preserves all 170 removed particles across reset and a coupled
+step, with all three flag copies agreeing. Evidence and the read-only reviewer
+prompt are in scratchpad/codex/b5_exec. Protected files and original doc
+prefixes remain unchanged, syntax/diff checks pass, and the index is empty.
+
+Final execution-only validation: 9 passed in 25.57 s. The export patch remains
+unapplied pending the requested scope extension; full-resolution replay and
+actual CUDA capture remain unverified.
+
+### Stretched-cycle export completed, 2026-12-15
+
+The user approved the two-function `simulate.py` scope extension. It is now
+applied, superseding the pending export blocker above. Saved references and
+plots use the executed clock, and unreached deadlines are represented as
+null. Cylinder episodes already use this exporter; the replay job now saves
+its dig and both holds through it too, retaining its comparison outputs.
+
+All 12 execution tests pass in 30.35 s, including the 1601-versus-801 sample
+blocked-arm case and both real orchestration/export paths with stubbed soil
+and choice. The plot was also inspected. Fresh first-study comparisons again
+match all 64 cases, and the PD air history and metrics match HEAD exactly.
+PD trajectory, plot and config export bytes are identical to HEAD's exporter
+on the same input; metadata differs only in creation time. No controller,
+soil, chooser or config behavior changed in this follow-up. CUDA capture,
+full-resolution restart fairness and independent terminal soil times in a
+multi-world batch retain the limitations already stated above.

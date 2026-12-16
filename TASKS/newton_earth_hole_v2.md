@@ -28,7 +28,8 @@ Newton CEM.
   then with a default that keeps the first study's behavior.
 - New configs go in `configs/earth_hole_v2/` and extend the first study's files with `"extends"`.
   New tests are `tests/test_earth_hole_v2_*.py`. The report is `earth_hole_v2_report.md`.
-- No change to the soil model, the MPM numerics, the machine's joints or the controller. No
+- No change to the soil model, the MPM numerics or the machine's joints. The controller changes
+  only as the user decided on 2026-12-15 (flow-controlled valves, stretching phase times). No
   differentiation through Newton. No gradient method on the simulator (deferred by the user).
 - GPU runs go to Narval, one A100 per job, allocation `def-mmehride_gpu`, through a job script in
   `scripts/narval/` modelled on `removal_check.sbatch`. The Mac runs CPU tests only. GPU jobs run one
@@ -263,6 +264,11 @@ Implementation steps:
    cycle is a `dig_step`. Save the fill share, removed mass and energy after every cycle.
 4. From the deep episode measure how far the cone runs out, and whether it meets the machine-side
    wall. If it does, move the hole outward or shrink the largest hole, as the spec says.
+5. Execution model (user decision, 2026-12-15, see the spec): flow-controlled valves and phase
+   times that stretch when the lip falls behind, for this study only. The first study keeps its
+   PD controller and fixed times, bit for bit. Before the full episodes, a short GPU job restarts
+   from saved states of job 12430170 and runs its overloaded strokes (cycles 6, 12 and 51) under
+   the old and the new execution, to show the change does what it claims.
 
 Validation: one Narval job per episode, with a video of world 0. The deep episode is long (23 to
 41 cycles expected), so its job gets its own time limit from Batch 4's timing.
@@ -550,6 +556,12 @@ the first study.
   update threshold, including the one deep deadline failure at x = 0.10 (975 Nm, L 0.155). So
   the gate cannot block some heavy thin-layer strokes. Also, late deep replays still put only 12
   to 29 % of their predicted cut inside the cylinder. Both to check in the GPU reruns.
+- Batch 5, round 8, 2026-12-15, fresh Claude reviewer, on the execution model the user chose
+  (flow-controlled valves, stretching phase times, second study only): no blockers. The PD path
+  is unchanged; the replay references for cycles 6, 12, 51 and 60 match job 12430170 exactly.
+  Notes: stability was checked on the rigid model only, so the GPU replay must look for chatter
+  under soil load; after an expired phase the rest drives straight to park; stretched cycles may
+  push the deep run against its 14,400 s cap.
 
 ## Final acceptance criteria
 

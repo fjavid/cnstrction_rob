@@ -1423,3 +1423,181 @@ The 64 first-study compatibility cases match HEAD 26580c5 bit for bit, including
 The exact seven-file Batch 5 CPU pytest selection completed: 1 failed, 140 passed, 3 deselected in 1943.87s (0:32:23). It exits 1 solely for the known HEAD failure `tests/test_earth_hole_robot.py::test_controller_matches_the_cpu_reference_on_its_own_clock`, an energy-sum difference of 2.50349785e-7 J against the unchanged 1e-9 tolerance. All 70 tests in `tests/test_earth_hole_v2_heuristic.py` passed within that selection, including the CPU CLI episode test. The added tests cover the true-cylinder yaw span, cylinder-primary scoring, the local-ground load and 35/45/50 entry-failure ordering. `test_cpu_final.out` is the complete log.
 
 The final source/config/test hashes match the bytes used for this validation. The pre-existing SPECS edit is byte-identical to the initial snapshot. Original PROGRESS.md and RUNBOOK.md byte prefixes are unchanged; heuristic config edits affect only notes. The git index remains empty and `git diff --check` passes. The only modified paths are the authorized files and the untouched pre-existing SPECS edit. No remote machine, package installation, staging, commit or push was used. `final_checks.out` records the branch, HEAD, preservation checks and final `git status --short`.
+
+#### Flow valves and elastic phase times, 2026-12-15
+
+`simulation.execution` defaults to `pd_fixed_time`. Only
+`configs/earth_hole_v2/heuristic_shallow.json` opts into `flow_elastic_time`;
+`heuristic_deep.json` inherits it. `scene.json` retains PD because the bed,
+floor and throughput diagnostics use it and must remain comparable.
+`lip_pilot.json` inherits the first-study pilot and retains PD. `target.json`
+is metric-only and has no simulation section. All first-study configs retain PD.
+The chooser, load gate, soil, joints and numerical time steps are unchanged.
+
+The new valve speed is interpolated planned joint speed times clock rate,
+plus 400/s times joint position error. A speed servo with gains
+[2400, 1905.255888, 779.422863, 103.923048] Nm s/rad supplies gravity-compensated
+torque through the existing joint and pressure clamps. At the default
+1.25 ms control and rigid periods its effective stick position stiffness is
+311769 Nm/rad. A linear sampled rigid-arm check over 1364 poses from the
+four replay strokes gives maximum pole magnitude 0.975219 at 400/s and
+800/s, but 1.089995 at 1000/s. The selected position gain is half the tested
+stable 800/s value. This is unloaded local stability evidence, not a proof
+of coupled MPM stability. Actual 1000 Nm stick-load holds at rigid periods
+1.25 and 0.625 ms settle to 2.322 mm lip lag, against PD's 20.107 mm at that
+pose, with the PD joint lag matching 1000/36000 radians.
+
+Before torque control, one common speed factor per world bounds requested
+inlet flow to the pump's 0.0008 m3/s. The motor reserves its driving inlet
+flow, which also bounds its smaller braking makeup flow. Pressures, work
+and pump energy still use delivered torque and measured speed. Transient
+measured flow exceedances remain visible as diagnostics; they do not add
+`pump_flow` to the new mode's feasibility failures. PD retains that failure.
+
+The device clock advances one row per control interval below 10 mm lip
+error, decreases linearly to zero at 20 mm and interpolates joint references.
+These thresholds leave 10 mm before the unchanged 30 mm arrival gate.
+Arrival position and pitch are checked at each reached deadline, before
+its dwell. Tracking uses the reference at the clock. A motion phase that
+has not reached its deadline at twice nominal duration stops that world's
+cycle and reports `deadline_missed`. The Episode duration cap also fails
+an unfinished reference. Dwells retain their nominal wall duration.
+`phase_durations` records nominal and actual motion duration, dwell, reached
+status and timeout status in motion metrics and the cylinder cycle ledger.
+An unstarted phase has null actual duration. Each world has its own clock
+and finish state; a finished world holds while other worlds finish, and
+its motion metrics stop at the coupling boundary containing its finish.
+The last partial hold is charged to pump energy. Soil is still advanced on the
+shared physical coupling cadence. Host completion checks occur between
+captured coupling steps, with at most one coupling-step rounding interval.
+
+The nine focused CPU checks cover loaded servo settling at both rigid
+steps, nominal timing, a stalled world expiring at 2x while another finishes
+at 1x, common pump scaling, multiple deadlines, the maximum-cycle cap, coupling-boundary energy accounting and
+config scope. CPU graph requests take the uncaptured path and yield identical
+histories. Warp CUDA graphs cannot run on CPU; actual capture remains a GPU
+check. The clock and its updates are device arrays/kernels within `coupled_step`.
+
+```bash
+# Submit only after reviewing the implementation. No job was submitted here.
+sbatch scripts/narval/replay_strokes.sbatch
+# CPU tests may be skipped only when the same code was already tested:
+EARTH_HOLE_SKIP_TESTS=1 sbatch scripts/narval/replay_strokes.sbatch
+```
+
+The replay uses the deep job's environment, A100 allocation, memory, EGL
+device 0, 4500 s test cap and 14400 s GPU cap. Four strokes times two modes
+at about two minutes each estimate 16 minutes of stroke stepping, plus setup
+and rest; the job keeps the inherited conservative caps. It writes to
+`results/earth_hole_v2/replay_strokes_${SLURM_JOB_ID}`. Cycles 6, 12, 51 and
+light control 60 restart from states 005, 011, 050 and 059 respectively,
+using their recorded actions and entry angles. The initial arm is parked
+at the preceding cycle's yaw. All three ACTIVE flag arrays are restored,
+and removed particles are not shifted a second time. The original settled
+bed supplies the removal-height threshold. Each reconstructed state rests
+for 1 s before digging, using the existing rest routine.
+
+`replay.json` and each run's `metrics.json` explicitly label the restart
+approximate: no particle velocities, MPM stress/history/warm starts or rigid
+state were saved. The original and rerun cut errors are reported together,
+with tracking, stick torque, phase times, removal, estimated energy,
+feasibility, physics validity and pre-stroke rest diagnostics. A PD error
+near the recorded 33 to 38 mm supports restart fairness; this has not been
+measured yet. An infeasible stroke is an expected diagnostic result and
+does not itself abort the replay CLI. Process/test failures retain nonzero
+job status, and completed run ledgers survive interruption.
+
+The 19,200-particle CPU stroke (40 mm particles, 10 MPM iterations) completed
+with feasible, valid physics in both modes. The harness bypassed only the
+Episode CUDA assertion in memory; other assertions remained active. It used
+the saved first coarse action from the previous validation, without changing
+the chooser. Approach/cut/curl took 2.5/3.0/3.0 s in both modes, plus the two
+1 s removal holds. This is code-path evidence, not a physical qualification.
+
+| CPU mode | Cut error mm | Max tracking mm | Peak stick Nm | Removed kg | Estimated energy J |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| PD | 3.588368 | 13.841070 | 278.043213 | 5.866667 | 2259.885647 |
+| Flow | 0.456062 | 2.035039 | 323.018280 | 5.440000 | 2255.311176 |
+
+The PD coarse dig and post-removal particle/state/history arrays and all
+metrics match HEAD ec6c36a bit for bit. The deterministic air test's 960-row
+history, body arrays and metrics also match HEAD exactly, as do all 64
+first-study compatibility cases. Final-code motion metrics recomputed from
+both saved coarse histories match their original measured fields exactly.
+No CUDA capture or full-resolution replay ran locally. Evidence is under
+`/private/tmp/claude-501/-Users-farhad-work-personal-cnstrction-rob/12ca5789-bd36-4f6c-99e4-72e513010395/scratchpad/codex/b5_exec/`.
+
+Integration status: the controller, timing and replay code are implemented,
+but exporting a stretched cylinder cycle is still blocked by the authorized
+file scope. `simulate.py::plot_cycle` assumes actual and nominal references
+have the same length. The blocked-arm example produces 1601 actual samples
+against 801 nominal samples and raises a broadcast error when saved.
+A small, tested patch for `save_cycle` and `plot_cycle` is prepared as
+`b5_exec/save_cycle.patch` in the evidence folder; it uses the executed clock
+and records unreached deadline times as null. It passed in memory and has
+not been applied to the out-of-scope source file. Do not treat the full
+cylinder-episode integration as ready until that extension is authorized
+and applied. The standalone replay module writes its own histories/metrics
+and does not call these plotting functions.
+
+The required seven-file Batch 5 CPU selection plus the seven execution tests
+present at collection completed with 147 passed, 3 deselected and the known
+controller energy-sum failure in 1954.88 s. Its absolute difference is
+2.50349785e-7 J against the existing 1e-9 relative tolerance. No test or gate
+was weakened. The final execution file has nine tests, including the later
+maximum-cycle and coupling-boundary checks, and is verified separately.
+The full suite's new-mode one-cycle CLI episode also produced the same
+5.440000 kg removal and 2255.311176 J energy as the standalone coarse run,
+with feasible/valid physics and matching nominal/actual phase times in its
+ledger. Test logs, restart-flag checks, the reviewer prompt and preservation
+checks are in the evidence folder above. Nothing was staged, committed or
+pushed; no remote machine or package installation was used. Results remained
+read-only. The export scope extension above is still pending.
+
+The final execution-only run passed all 9 tests in 25.57 s. `unit_final.out`
+is authoritative for that file. The proposed export patch also passes its
+stretched-run save check in memory, including null metadata for an unreached
+deadline; source application remains pending the scope extension.
+
+#### Approved stretched-cycle export, 2026-12-15
+
+This supersedes the pending export status above. The approved patch is now
+applied only to `simulate.py::save_cycle` and `plot_cycle`. Flow-mode exports
+use the recorded progress clock for reference times, poses and phase owners.
+Reached deadline markers use actual arrival steps. Unreached deadlines keep
+their position in the phase list as JSON null and are omitted from the plot.
+The nominal reference passed by the caller is not modified.
+
+Full `cylinder_episode` runs with `heuristic_deep.json` already export the dig,
+rest before removal and rest after removal through `save_cycle`, which calls
+`plot_cycle`. The replay job now uses that same path for all three stages,
+under `cycle_NNN_MODE/dig`, `rest_before` and `rest_after`. Its existing root
+comparison metrics, `history.npz` and incremental `replay.json` are retained.
+This replaces the earlier statement that replay bypasses plotting. No job
+was submitted, and the existing Slurm time/resource caps are unchanged.
+
+All 12 execution tests pass in 30.35 s. The new blocked-arm record has 1601
+executed samples against 801 nominal samples, a 2 s actual phase against
+1 s nominal, and an unreached deadline. It saves and plots successfully.
+Two caller tests also run the real cylinder/replay orchestration and real
+exporter on this record and verify all six dig/hold exports. They use the
+deep configuration with real CPU rigid dynamics, while stubbing soil and
+stroke choice; they establish routing and export correctness, not GPU soil
+physics. The full-resolution deep episode and replay job have not been run.
+
+The 64 first-study cases were rerun against HEAD ec6c36a and remain exactly
+equal. Fresh HEAD/worktree PD air runs again match all 960 history rows,
+body arrays and metrics. Using that same saved PD record, HEAD's and the
+new exporter produce byte-identical `trajectory.npz`, `cycle.png` and
+`config.json`; their metrics JSON differs only in `provenance.created_utc`.
+The earlier coarse physics comparisons remain valid: controller, episode
+and mode-config sources were unchanged in this export follow-up. The
+seven-file full CPU selection was not repeated; its previous result above
+remains 147 passed, 3 deselected and the known energy-sum failure, including
+the seven execution tests present when it was collected.
+
+Authoritative new evidence in `b5_exec/`: `execution_export.out`,
+`pytest_export_final/`, `compat_export_head.json`, `compat_export_worktree.json`,
+`export_head_air.out`, `export_work_air.out`, `pd_comparison.json`,
+`pd_export_comparison.json`, `pd_export/` and `export_checks.json`.
+`reviewer_prompt.md` now describes the applied exporter and both entry points.

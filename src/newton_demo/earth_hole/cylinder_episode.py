@@ -372,6 +372,9 @@ def run_episode(config, output):
                "peak_stick_torque_nm": peak_stick_torque, "next_load_limit_l_m": load_limit,
                "valid_physics": checks[0]["valid_physics"], "actual_clearance": clearance,
                "terrain": terrain_diagnostics(fields, config, path), "stop_reason": reason}
+        if "phase_durations" in metrics[0]["dig"]:
+            row.update(execution=config["simulation"]["execution"],
+                       phase_durations=metrics[0]["dig"]["phase_durations"])
         # Commit the small cycle ledger before compression, plotting or the next step.
         write_json(output/"cycles"/f"{index+1:03d}.json", finite_json(row))
         report(output)

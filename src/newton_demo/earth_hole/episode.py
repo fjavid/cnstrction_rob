@@ -5,6 +5,9 @@ world and advances it. The controller has its own clock: it samples the joints
 and holds its efforts for `control_dt_s`, whatever the rigid step is, so a
 timestep sweep does not change the controller. Efforts are PD plus gravity
 compensation, clipped by the joint limit and by the quasi-static hydraulics.
+The opt-in flow_elastic_time mode instead meters a speed command through the
+same effort and pressure clamps. A device-local progress clock slows the plan
+at 10 to 20 mm lip error, with a two-times nominal motion deadline per phase.
 
 With a `soil` section in the configuration the machine digs an implicit MPM bed
 through the preserved explicit partitioned coupling: MPM steps first against the
@@ -175,12 +178,124 @@ def control(index: wp.array[int], q: wp.array[float], qd: wp.array[float],
     history[step, world, 71] = wp.where(total_flow > flow_limit, 1., 0.)
 
 
+# Flow mode reuses control's clamps and measured pressure/work accounting. These
+# gains define a sampled speed servo, not a hydraulic compressibility model.
+# At the default 1.25 ms control/rigid steps, 800 1/s remains linearly stable
+# over the replay poses, whereas 1000 1/s does not. Use half the stable value.
+FLOW_POSITION_GAIN = 400.  # 1/s; speed gain is the existing kd [Nm s/rad]
+CLOCK_FULL_ERROR_M = .010
+CLOCK_STOP_ERROR_M = .020
+
+
+@wp.func
+def lip_point(q: wp.vec4, lengths: wp.vec2, bucket: wp.vec2, pivot: wp.vec2):
+    a, b, c = q[1], q[1]+q[2], q[1]+q[2]+q[3]
+    r = pivot[0]+lengths[0]*wp.cos(a)+lengths[1]*wp.cos(b)-bucket[0]*wp.cos(c)-bucket[1]*wp.sin(c)
+    z = pivot[1]-lengths[0]*wp.sin(a)-lengths[1]*wp.sin(b)+bucket[0]*wp.sin(c)-bucket[1]*wp.cos(c)
+    return wp.vec3(r*wp.cos(q[0]), r*wp.sin(q[0]), z)
+
+
+@wp.func
+def shared_flow_scale(command: wp.vec4, transmission: wp.vec4, cap: wp.array[float],
+                      ann: wp.array[float], motor_flow: float, flow_limit: float):
+    # Reserve the driving motor flow (also bounds its smaller makeup flow).
+    flow = motor_flow*wp.abs(command[0])
+    for j in range(1, 4):
+        speed = transmission[j]*command[j]
+        flow += wp.abs(speed)*wp.where(speed >= 0., cap[j-1], ann[j-1])
+    return wp.min(1., flow_limit/wp.max(flow, 1.0e-20))
+
+
+@wp.kernel
+def elastic_reference(index: wp.array[int], q: wp.array[float], qref: wp.array3d[float],
+    vref: wp.array3d[float], progress: wp.array[float], phase: wp.array[int],
+    deadlines: wp.array2d[int], phase_count: wp.array[int], done: wp.array[int],
+    lengths: wp.vec2, bucket: wp.vec2, pivot: wp.vec2, parent: wp.array[wp.vec3],
+    child: wp.array[wp.vec3], cap: wp.array[float], ann: wp.array[float], motor_flow: float,
+    flow_limit: float, gain: float, rate: wp.array[float], sampled_q: wp.array3d[float],
+    sampled_v: wp.array3d[float], execution: wp.array3d[float]):
+    world = wp.tid()
+    step, base = index[0], 4*world
+    row = progress[world]
+    low = wp.min(int(row), qref.shape[0]-2)
+    alpha = row-float(low)
+    target, velocity, angles = wp.vec4(), wp.vec4(), wp.vec4()
+    for j in range(4):
+        target[j] = wp.lerp(qref[low, world, j], qref[low+1, world, j], alpha)
+        velocity[j] = wp.lerp(vref[low, world, j], vref[low+1, world, j], alpha)
+        angles[j] = q[base+j]
+    error = wp.length(lip_point(target, lengths, bucket, pivot)-lip_point(angles, lengths, bucket, pivot))
+    advance = wp.clamp((CLOCK_STOP_ERROR_M-error)/(CLOCK_STOP_ERROR_M-CLOCK_FULL_ERROR_M), 0., 1.)
+    current = wp.min(phase[world], phase_count[world]-1)
+    if row >= float(deadlines[world, current]):
+        advance = 1.  # Dwell uses wall time; it cannot rescue a missed arrival.
+    if done[world] != 0:
+        advance = 0.
+    command = advance*velocity+gain*(target-angles)
+    transmission = wp.vec4(1., 0., 0., 0.)
+    axis = wp.vec3(0., 1., 0.)
+    for j in range(1, 4):
+        pin = wp.quat_rotate(wp.quat_from_axis_angle(axis, angles[j]), child[j-1])
+        delta = pin-parent[j-1]
+        transmission[j] = wp.dot(delta, wp.cross(axis, pin))/wp.length(delta)
+    scale = shared_flow_scale(command, transmission, cap, ann, motor_flow, flow_limit)
+    command *= scale
+    rate[world] = advance
+    execution[step, world, 0] = row
+    execution[step, world, 1] = advance
+    execution[step, world, 2] = scale
+    for j in range(4):
+        sampled_q[step, world, j] = target[j]
+        sampled_v[step, world, j] = command[j]
+        execution[step, world, 3+j] = command[j]
+
+
+@wp.kernel
+def elastic_advance(index: wp.array[int], rate: wp.array[float], progress: wp.array[float],
+    phase: wp.array[int], phase_start: wp.array[int], deadlines: wp.array2d[int],
+    ends: wp.array2d[int], phase_count: wp.array[int], arrivals: wp.array2d[int],
+    expired: wp.array2d[int], done: wp.array[int], finish_step: wp.array[int],
+    q: wp.array[float], qd: wp.array[float], finish_q: wp.array2d[float], finish_qd: wp.array2d[float]):
+    world = wp.tid()
+    if done[world] != 0:
+        return
+    p, step = phase[world], index[0]
+    deadline, end = deadlines[world, p], ends[world, p]
+    start_row = int(0)
+    if p > 0:
+        start_row = ends[world, p-1]
+    row = progress[world]
+    if arrivals[world, p] < 0:
+        row = wp.min(row+rate[world], float(deadline))
+        if row >= float(deadline):
+            arrivals[world, p] = step
+        elif step-phase_start[world] >= 2*(deadline-start_row):
+            expired[world, p] = 1
+            done[world] = 1
+    else:
+        row = wp.min(row+1., float(end))
+    progress[world] = row
+    if row >= float(end):
+        if p+1 == phase_count[world]:
+            done[world] = 1
+        phase_start[world] = step
+        phase[world] = p+1
+    if done[world] != 0:
+        finish_step[world] = step
+        for j in range(4):
+            finish_q[world, j] = q[4*world+j]
+            finish_qd[world, j] = qd[4*world+j]
+
+
 class Episode:
     """Machine state that persists across cycles; one cycle reference per world at a time."""
 
     def __init__(self, config, initial_pose, maximum_cycle_s, statics=()):
         self.config = config
         sim, arm, hyd = [config[k] for k in ["simulation", "excavator", "hydraulics"]]
+        self.execution = sim.get("execution", "pd_fixed_time")
+        assert self.execution in ("pd_fixed_time", "flow_elastic_time")
+        self.elastic = self.execution == "flow_elastic_time"
         self.device = initialize(sim["device"])
         self.statics = [*statics, *(site_walls(config) if "soil" in config else [])]
         statics = self.statics
@@ -223,6 +338,8 @@ class Episode:
             self.ann = wp.array(cap-np.pi*np.array(hyd["rod_diameter_m"])**2/4, dtype=float)
             reference = np.tile(initial_q, (self.maximum_controls+1, self.worlds, 1))
             self.qref.assign(reference)
+            if self.elastic:
+                self.make_execution_buffers()
             self.graph = self.mpm = None
             if "soil" in config:
                 self.make_soil_buffers()
@@ -236,6 +353,33 @@ class Episode:
         synchronize(self.device)
         self.setup_seconds = time.perf_counter()-start
         self.elapsed_s = 0.
+
+    def make_execution_buffers(self):
+        # Capacity follows the reference buffer; no host array is read by a graph.
+        worlds, rows = self.worlds, self.maximum_controls+1
+        self.progress = wp.zeros(worlds, dtype=float)
+        self.clock_rate = wp.zeros(worlds, dtype=float)
+        self.phase_index = wp.zeros(worlds, dtype=int)
+        self.phase_start = wp.zeros(worlds, dtype=int)
+        self.phase_count = wp.ones(worlds, dtype=int)
+        self.phase_deadlines = wp.full((worlds, rows), self.maximum_controls, dtype=int)
+        self.phase_ends = wp.full((worlds, rows), self.maximum_controls, dtype=int)
+        self.phase_arrivals = wp.full((worlds, rows), -1, dtype=int)
+        self.phase_expired = wp.zeros((worlds, rows), dtype=int)
+        self.execution_done = wp.zeros(worlds, dtype=int)
+        self.finish_step = wp.zeros(worlds, dtype=int)
+        self.finish_q = wp.zeros((worlds, 4), dtype=float)
+        self.finish_qd = wp.zeros((worlds, 4), dtype=float)
+        self.execution_history = wp.zeros((self.maximum_controls, worlds, 7), dtype=float)
+        self.sampled_q = wp.zeros_like(self.qref)
+        self.sampled_v = wp.zeros_like(self.vref)
+        self.zero_kp = wp.zeros(4, dtype=float)
+
+    def clear_execution(self):
+        for array in (self.progress, self.clock_rate, self.phase_index, self.phase_start,
+                      self.phase_expired, self.execution_done, self.finish_step, self.execution_history):
+            array.zero_()
+        self.phase_arrivals.fill_(-1)
 
     def make_soil_buffers(self):
         from .contact import SERIES
@@ -274,6 +418,8 @@ class Episode:
             self.mpm.reset(self.soil_state)
             for array in [self.proxy_velocity, self.passage_last, *self.cycle_logs]:
                 array.zero_()
+        if self.elastic:
+            self.clear_execution()
         q = np.tile(initial_q, self.worlds)
         for state in [self.state0, self.state1]:
             state.joint_q.assign(q)
@@ -336,8 +482,19 @@ class Episode:
             self.soil_step()
         for substep in range(self.substeps):
             if substep % self.control_stride == 0:
+                qref, vref, kp = self.qref, self.vref, self.kp
+                if self.elastic:
+                    wp.launch(elastic_reference, dim=self.worlds, inputs=[self.control_index, self.state0.joint_q,
+                        self.qref, self.vref, self.progress, self.phase_index, self.phase_deadlines,
+                        self.phase_count, self.execution_done, wp.vec2(*arm["link_lengths_m"]),
+                        wp.vec2(arm["bucket_size_m"][0], arm["bucket_size_m"][2]), wp.vec2(*arm["boom_pivot_m"]),
+                        self.parent_pins, self.child_pins, self.cap, self.ann,
+                        motor["displacement_m3_per_rad"]/motor["volumetric_efficiency"],
+                        hyd["total_flow_limit_m3_s"], FLOW_POSITION_GAIN, self.clock_rate,
+                        self.sampled_q, self.sampled_v, self.execution_history], device=self.device)
+                    qref, vref, kp = self.sampled_q, self.sampled_v, self.zero_kp
                 wp.launch(control, dim=self.worlds, inputs=[self.control_index, self.state0.joint_q,
-                    self.state0.joint_qd, self.qref, self.vref, self.kp, self.kd, self.torque_limit, self.mass,
+                    self.state0.joint_qd, qref, vref, kp, self.kd, self.torque_limit, self.mass,
                     self.com, wp.vec2(*arm["link_lengths_m"]), self.parent_pins, self.child_pins, self.cap, self.ann,
                     wp.vec3(motor["displacement_m3_per_rad"], motor["mechanical_efficiency"], motor["volumetric_efficiency"]),
                     hyd["pressure_limit_pa"], hyd["return_pressure_pa"], hyd["minimum_inlet_pressure_pa"],
@@ -349,6 +506,12 @@ class Episode:
             self.state0.body_f.assign(self.wrench)
             self.rigid.step(self.state0, self.state1, self.control_data, None, sim["rigid_dt_s"])
             self.state0, self.state1 = self.state1, self.state0
+            if self.elastic and (substep+1) % self.control_stride == 0:
+                wp.launch(elastic_advance, dim=self.worlds, inputs=[self.control_index, self.clock_rate,
+                    self.progress, self.phase_index, self.phase_start, self.phase_deadlines, self.phase_ends,
+                    self.phase_count, self.phase_arrivals, self.phase_expired, self.execution_done,
+                    self.finish_step, self.state0.joint_q, self.state0.joint_qd, self.finish_q, self.finish_qd],
+                    device=self.device)
         wp.launch(increment, dim=1, inputs=[self.coupling_index], device=self.device)
 
     def advance(self):
@@ -358,6 +521,8 @@ class Episode:
             self.coupled_step()
 
     def clear_logs(self):
+        if self.elastic:
+            self.clear_execution()
         for array in [self.control_index, self.coupling_index, self.history, self.body_poses,
                       self.body_velocities, self.body_wrenches, *(self.cycle_logs if self.mpm is not None else [])]:
             array.zero_()
@@ -424,10 +589,29 @@ class Episode:
             tail = values[-1:] if key == "q" else np.zeros_like(values[-1:])
             array.assign(np.concatenate([values, np.repeat(tail, self.maximum_controls-controls, axis=0)]))
         self.clear_logs()
+        if self.elastic:
+            shape = (self.worlds, self.maximum_controls+1)
+            deadlines, ends = np.zeros(shape, dtype=np.int32), np.zeros(shape, dtype=np.int32)
+            for world, ref in enumerate(references):
+                count = len(ref["phase_names"])
+                deadlines[world, :count] = ref["deadline_steps"]
+                ends[world, :count] = [np.flatnonzero(ref["phase"] == p)[-1] for p in range(count)]
+            self.phase_deadlines.assign(deadlines)
+            self.phase_ends.assign(ends)
+            self.phase_count.assign(np.array([len(ref["phase_names"]) for ref in references], dtype=np.int32))
         synchronize(self.device)
         start = time.perf_counter()
-        for _ in range(couplings):
-            self.advance()
+        if self.elastic:
+            couplings = 0
+            while couplings < self.maximum_couplings:
+                self.advance()
+                couplings += 1
+                if self.execution_done.numpy().all():
+                    break
+            controls = couplings*self.substeps//self.control_stride
+        else:
+            for _ in range(couplings):
+                self.advance()
         self.record()
         synchronize(self.device)
         wall = time.perf_counter()-start
@@ -441,6 +625,17 @@ class Episode:
                   "final_q": self.state0.joint_q.numpy().reshape(self.worlds, 4),
                   "final_qd": self.state0.joint_qd.numpy().reshape(self.worlds, 4),
                   "start_s": self.elapsed_s, "wall_seconds": wall}
+        if self.elastic:
+            execution = self.execution_history.numpy()[:controls].copy()
+            progress = np.vstack([execution[:, :, 0], self.progress.numpy()[None]])
+            record.update(times=np.arange(controls)*sim["control_dt_s"], execution=self.execution,
+                execution_history=execution, reference_progress=progress,
+                phase_arrival_steps=self.phase_arrivals.numpy().copy(),
+                phase_expired=self.phase_expired.numpy().copy(),
+                finish_steps=self.finish_step.numpy().copy(), finish_q=self.finish_q.numpy().copy(),
+                finish_qd=self.finish_qd.numpy().copy(),
+                reference_pose=np.stack([np.column_stack([np.interp(progress[:, w], np.arange(len(ref["times"])),
+                    ref["pose"][:, j]) for j in range(4)]) for w, ref in enumerate(references)], axis=1))
         if self.mpm is not None:
             final = self.particles()
             record.update(particles=final["positions"], particle_velocities=final["velocities"],
@@ -465,29 +660,63 @@ def cycle_metrics(record, reference, config, world=0):
     sim, limits, hyd = config["simulation"], config["motion"], config["hydraulics"]
     dt = sim["control_dt_s"]
     history = record["history"][:, world].astype(float)
-    q = np.vstack([joint_field(history, "q"), record["final_q"][world]])
+    elastic = record.get("execution") == "flow_elastic_time"
+    final_q = record["final_q"][world]
+    if elastic and record["finish_steps"][world] > 0:
+        # Coupling steps cannot stop halfway. Charge the final partial hold too,
+        # so energy covers the same physical interval as the state/particle log.
+        stride = round(sim["coupling_dt_s"]/dt)
+        finish = int(record["finish_steps"][world])
+        end = min(((finish+stride-1)//stride)*stride, len(history))
+        if end < len(history):
+            final_q = joint_field(history[end], "q")
+        history = history[:end]
+    q = np.vstack([joint_field(history, "q"), final_q])
     actual = forward(q, config)
-    error = np.linalg.norm(world_point(actual, config)-world_point(reference["pose"], config), axis=1)
-    pitch = np.abs(actual[:, 2]-reference["pose"][:, 2])
-    arrival = []
-    for name, step in zip(reference["phase_names"], reference["deadline_steps"]):
-        arrival.append({"phase": name, "time_s": float(step*dt), "position_error_m": float(error[step]),
-                        "pitch_error_rad": float(pitch[step]),
-                        "arrived": bool(error[step] <= limits["arrival_tolerance_m"]
-                                        and pitch[step] <= limits["arrival_pitch_tolerance_rad"])})
+    target = record["reference_pose"][:len(q), world] if elastic else reference["pose"]
+    error = np.linalg.norm(world_point(actual, config)-world_point(target, config), axis=1)
+    pitch = np.abs(actual[:, 2]-target[:, 2])
+    arrival, durations = [], []
+    previous_end, actual_start = 0, 0
+    for p, (name, nominal_step) in enumerate(zip(reference["phase_names"], reference["deadline_steps"])):
+        step = int(record["phase_arrival_steps"][world, p]) if elastic else nominal_step
+        reached = step >= 0
+        sample = step if reached else len(history)
+        # An expired phase is measured against its endpoint, not its stalled clock.
+        position_error = float(np.linalg.norm(world_point(actual[sample], config)-
+                                              world_point(reference["pose"][nominal_step], config))) if elastic else float(error[sample])
+        pitch_error = float(abs(actual[sample, 2]-reference["pose"][nominal_step, 2])) if elastic else float(pitch[sample])
+        arrival.append({"phase": name, "time_s": float(sample*dt), "position_error_m": position_error,
+                        "pitch_error_rad": pitch_error,
+                        "arrived": bool(reached and position_error <= limits["arrival_tolerance_m"]
+                                        and pitch_error <= limits["arrival_pitch_tolerance_rad"])})
+        if elastic:
+            end = int(np.flatnonzero(reference["phase"] == p)[-1])
+            started = bool(np.all(record["phase_arrival_steps"][world, :p] >= 0) and actual_start <= len(history))
+            durations.append({"phase": name, "nominal_duration_s": float((nominal_step-previous_end)*dt),
+                "actual_duration_s": float((sample-actual_start)*dt) if started else None,
+                "dwell_s": float((end-nominal_step)*dt), "deadline_reached": reached,
+                "stretch_limit_missed": bool(record["phase_expired"][world, p]),
+                "maximum_cycle_reached": bool(started and not reached and not record["phase_expired"][world, p])})
+            arrival[-1].update(deadline_reached=reached, nominal_time_s=float(nominal_step*dt))
+            actual_start = sample+end-nominal_step
+            previous_end = end
     pump, flow = history[:, SCALARS["pump_power"]], history[:, SCALARS["total_flow"]]
     inlet = joint_field(history, "inlet_flow")
     share = np.divide(inlet, flow[:, None], out=np.zeros_like(inlet), where=flow[:, None] > 0)
     reasons = []
-    if not all(row["arrived"] for row in arrival):
+    if not all(row["arrived"] for row in arrival) or (elastic and record["finish_steps"][world] == 0):
         reasons.append("deadline_missed")
     if error.max() > limits["tracking_error_limit_m"]:
         reasons.append("tracking")
-    if history[:, SCALARS["flow_exceeded"]].any():
+    if not elastic and history[:, SCALARS["flow_exceeded"]].any():
         reasons.append("pump_flow")
     if not np.isfinite(history).all():
         reasons.append("nonfinite_state")
-    return {"duration_s": float(len(history)*dt), "maximum_tracking_error_m": float(error.max()),
+    return {**({"execution": record["execution"], "phase_durations": durations,
+                "reference_completed": bool(record["reference_progress"][len(history), world] >= len(reference["times"])-1)}
+               if elastic else {}),
+            "duration_s": float(len(history)*dt), "maximum_tracking_error_m": float(error.max()),
             "tracking_rmse_m": float(np.sqrt(np.mean(error**2))), "maximum_pitch_error_rad": float(pitch.max()),
             "final_position_error_m": float(error[-1]), "arrival": arrival,
             "estimated_pump_energy_j": float(pump.sum()*dt),

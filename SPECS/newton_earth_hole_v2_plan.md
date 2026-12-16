@@ -92,6 +92,26 @@ replanning every cycle.
     the local ground, not the original surface.
   - A steeper entry (45 and 50 degrees) is tried when the 35 degree entry fails
     to build, so strokes can come in over a bank.
+- User decisions, 2026-12-15, after three deep strokes at x = 0.10 missed the
+  cut deadline (Narval job 12430170) with the stick at about 1,000 to 1,040 Nm
+  of its 1,500 Nm limit and no torque, pressure or flow limit reached. The PD
+  joint controller acts as a spring (lag = soil torque / kp, about 0.031 mm of
+  lip error per Nm of stick torque), which is softer than a real hydraulic arm.
+  Planners keep choosing the 4-number stroke path. How the machine executes it
+  changes, for this study only (the first study keeps its PD controller and
+  fixed phase times):
+  - Flow-controlled valves. Each actuator follows the planned speed with a
+    position correction, like a valve that meters flow. It holds that speed
+    under load until its pressure reaches the relief limit, so tracking stays
+    stiff until the actuator truly runs out of force. When the shared pump
+    flow limit is reached, all actuator speeds are scaled down together.
+  - Phase times may stretch. When the lip falls behind the plan, the plan's
+    clock slows and waits for the arm instead of running ahead. Each cycle
+    records its actual phase times. Energy comes from the simulation as before,
+    so a slower, heavier cut costs what it costs.
+  - The 30 mm arrival check and the 50 mm tracking limit stay, now applied at
+    the stretched phase ends. A phase that cannot finish within its stretch
+    limit misses its deadline and the cycle is infeasible.
 - No disposal rule and no dumping (user decisions, 2026-12-13). Dumping is
   treated as a separate problem and is not simulated. A cycle is approach, dig,
   lift. The soil in the lifted bucket is taken out of the simulation (R9).
@@ -360,8 +380,9 @@ method next to the heuristic, Newton CEM and the learned model.
 
 ## Non-goals
 
-- No change to the soil model, the MPM numerics, the machine's joints or the
-  controller.
+- No change to the soil model, the MPM numerics or the machine's joints. The
+  controller changes only as the user decided on 2026-12-15 (flow-controlled
+  valves and stretching phase times, this study only).
 - No differentiation through Newton.
 - No held-out soils or hole shapes, and no hardware.
 - The first study is not re-scored under the new rule as a headline result.

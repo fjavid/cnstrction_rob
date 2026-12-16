@@ -4,6 +4,6 @@
   "target": {"depth_m": 0.10, "footprint": {"size_m": [0.3, 0.3]}},
   "search": {"lip_above_bottom_m": [-0.04, 0.09]},
   "episode": {"maximum_cycles": 16},
-  "simulation": {"world_count": 1},
+  "simulation": {"world_count": 1, "execution": "flow_elastic_time"},
   "visualization": {"record_particles": true}
 }

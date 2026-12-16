@@ -70,7 +70,8 @@ def plot_cycle(record, reference, metrics, config, path, label):
           f"of which swing {metrics['estimated_pump_energy_by_actuator_j'][0]:.0f} J")
     for axis in [axes[0, 2], axes[1, 0], axes[1, 1], axes[1, 2]]:
         for step in reference["deadline_steps"]:
-            axis.axvline(step*dt, color="#bbbbbb", linewidth=.7, zorder=0)
+            if np.isfinite(step):
+                axis.axvline(step*dt, color="#bbbbbb", linewidth=.7, zorder=0)
     figure.suptitle(f"{label}: actual Newton rigid states against the reference. Energy is a quasi-static estimate",
                     fontsize=10, color=INK, x=.01, ha="left")
     figure.tight_layout()
@@ -83,6 +84,15 @@ SNAPSHOT_STEP_M = 1e-4
 
 def save_cycle(output, name, config, reference, record, metrics, label, extra=None):
     """Write the actual states of one cycle and what a replay needs to draw them."""
+    if record.get("execution") == "flow_elastic_time":
+        # Use the executed clock; finite_json exports unreached deadlines as null.
+        progress = record["reference_progress"][:, 0]
+        deadlines = record["phase_arrival_steps"][0, :len(reference["phase_names"])].astype(float)
+        deadlines[deadlines < 0] = np.nan
+        reference = {**reference, "pose": record["reference_pose"][:, 0],
+                     "times": np.arange(len(progress))*config["simulation"]["control_dt_s"],
+                     "phase": reference["phase"][np.floor(progress).astype(int)],
+                     "deadline_steps": deadlines}
     output = Path(output)/name
     output.mkdir(parents=True, exist_ok=True)
     length, _, height = config["excavator"]["bucket_size_m"]
