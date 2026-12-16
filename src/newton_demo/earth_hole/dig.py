@@ -23,6 +23,8 @@ An action is four numbers in the arm plane of one swing angle: yaw, the radius w
 the level run ends, the length of the level run and the height of the lip on it.
 """
 
+import time
+
 import numpy as np
 from scipy.interpolate import BSpline
 
@@ -85,13 +87,13 @@ def lip_track(end_radius, run, bottom_z, top_z, reach, *, entry_rad=ENTRY_RAD):
     return points, len(line)+len(fillet)+len(level)-1
 
 
-def heel_pitch(points, reach):
-    """Pitch that puts the heel on the lip track, `reach` behind the lip along the chord."""
+def heel_pitch(points, reach, *, start=0):
+    """Pitch that puts the heel on the lip track, optionally for just its suffix."""
     step = points[0]-points[1]
     back = points[0]+step/np.linalg.norm(step)*np.linspace(1.5*reach, 0, 60)[:-1, None]
     full = np.concatenate([back, points])
     pitch = []
-    for k in range(len(back), len(full)):
+    for k in range(len(back)+start, len(full)):
         distance = np.linalg.norm(full[:k]-full[k], axis=1)
         j = np.flatnonzero(distance >= reach)[-1]
         weight = (reach-distance[j+1])/(distance[j]-distance[j+1]) if j+1 < k and distance[j] > distance[j+1] else 0.
@@ -155,3 +157,69 @@ def cycle_without_dump(config, action, top_z, start_yaw=0., *, entry_rad=ENTRY_R
     yaw = float(action["yaw_rad"])
     approach["points"][0][3], approach["points"][1][3] = float(start_yaw), .5*(start_yaw+yaw)
     return [approach, cut, curl]
+
+
+EARLY_CURL_EXIT_SPACING_M = .010
+
+
+def early_curl_branches(reference, config):
+    """Build checked escape curls from sampled cut poses, at most 10 mm apart.
+
+    Keep the nominal reference intact. Branches use its sampled cut as the heel's
+    preceding track, then the template's rising arc, lift and blend to park.
+    A rejected branch leaves a gap; device lookup falls back to an earlier exit.
+    """
+    from . import motion
+    from .machine import world_point
+    start = time.perf_counter()
+    if reference["phase_names"] != ["approach", "cut", "curl"]:
+        return {"branches": [], "rejected": [], "build_seconds": 0.}
+    first, last, finish = reference["deadline_steps"]
+    cut = reference["pose"][first:last+1]
+    distance = np.r_[0., np.cumsum(np.linalg.norm(np.diff(world_point(cut, config), axis=0), axis=1))]
+    # Round each distance backwards to a controller sample. Subtract the largest
+    # sample interval so even that rounding leaves no candidate gap above 10 mm.
+    spacing = EARLY_CURL_EXIT_SPACING_M-np.diff(distance).max()
+    assert spacing > 0., "Cut samples are more than 10 mm apart"
+    exits = np.unique(np.r_[0, np.searchsorted(distance, np.arange(spacing, distance[-1], spacing), side="right")-1])
+    arm, park = config["excavator"], np.asarray(config["motion"]["park_pose"])
+    reach = arm["bucket_size_m"][0]+arm["wall_thickness_m"]
+    curl_start = np.flatnonzero(reference["phase"] == 1)[-1]
+    duration = (finish-curl_start)*config["simulation"]["control_dt_s"]
+    branches, rejected = [], []
+    for local in exits:
+        step = int(first+local)
+        pose = reference["pose"][step]
+        angle = np.linspace(0., PIVOT_RAD, 40)[1:]
+        arc = pose[:2]+reach*np.stack([1-np.cos(angle), np.sin(angle)], axis=1)
+        # A synthetic backward tangent also handles an exit at the first sample.
+        back = cut[0, :2]+reach*np.array([np.cos(cut[0, 2]+CLEARANCE_RAD), -np.sin(cut[0, 2]+CLEARANCE_RAD)])
+        track = np.vstack([back, cut[:local+1, :2], arc])
+        pitches = heel_pitch(track, reach, start=len(track)-len(arc))
+        dense = np.vstack([pose[:3], np.column_stack([arc, pitches])])
+        up = dense[-1]+np.linspace(0, 1, 15)[1:, None]*[0., LIFT_M, 0.]
+        blend = np.linspace(0, 1, 30)[1:, None]
+        out = up[-1]+(3*blend**2-2*blend**3)*(park[:3]-up[-1])
+        points = np.column_stack([fit_points(np.concatenate([dense, up, out]), 7), np.full(7, pose[3])])
+        try:
+            branch = motion.build([{"name": "curl", "duration_s": duration, "points": points}], config,
+                                  seed=reference["q"][step])
+        except AssertionError as error:
+            rejected.append({"exit_step": step, "reason": str(error)})
+            continue
+        branches.append({"exit_step": step, "cut_fraction": float(distance[local]/distance[-1]),
+                         "reference": branch})
+    return {"branches": branches, "rejected": rejected, "build_seconds": time.perf_counter()-start}
+
+
+def branched_reference(reference, branch):
+    """One selected prefix and curl, with ordinary contiguous motion indices."""
+    exit_step, curl = branch["exit_step"], branch["reference"]
+    result = dict(reference)
+    for key in ("pose", "velocity", "acceleration", "q", "qd", "cylinder_lengths", "cylinder_speeds"):
+        result[key] = np.concatenate([reference[key][:exit_step+1], curl[key][1:]])
+    result["times"] = np.arange(len(result["pose"]))*reference["times"][1]
+    result["phase"] = np.r_[reference["phase"][:exit_step+1], np.full(len(curl["times"])-1, 2)]
+    result["deadline_steps"] = np.array([reference["deadline_steps"][0], exit_step, len(result["times"])-1])
+    result["phase_end_steps"] = result["deadline_steps"]
+    return result

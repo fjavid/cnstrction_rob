@@ -1,0 +1,6 @@
+{
+  "extends": "heuristic_shallow.json",
+  "note": "GPU smoke test of the early curl under CUDA graph replay: the shallow heuristic with the trip lowered to 600 Nm so real strokes curl out, three cycles. Not a study result.",
+  "motion": {"early_curl_stick_torque_nm": 600},
+  "episode": {"maximum_cycles": 3}
+}

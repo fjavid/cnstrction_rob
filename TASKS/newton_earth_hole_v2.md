@@ -278,6 +278,9 @@ Implementation steps:
    PD controller and fixed times, bit for bit. Before the full episodes, a short GPU job restarts
    from saved states of job 12430170 and runs its overloaded strokes (cycles 6, 12 and 51) under
    the old and the new execution, to show the change does what it claims.
+6. Gate retune and early curl (user decision, 2026-12-16, see the spec): stick torque target
+   1,200 Nm, early curl from the current lip position when the stick torque reaches 1,200 Nm
+   during the cut, shallow budget 20 cycles, no idle power cost. Then rerun both holes.
 
 Validation: one Narval job per episode, with a video of world 0. The deep episode is long (23 to
 41 cycles expected), so its job gets its own time limit from Batch 4's timing.
@@ -571,6 +574,10 @@ the first study.
   Notes: stability was checked on the rigid model only, so the GPU replay must look for chatter
   under soil load; after an expired phase the rest drives straight to park; stretched cycles may
   push the deep run against its 14,400 s cap.
+- Batch 5, round 9, 2026-12-16 (1,200 Nm gate target, early curl, shallow budget 20): no
+  blockers. A two-world CPU check tripped both worlds at different times and stayed independent
+  across two cycles. Applied suggestions: recapture inside `wp.ScopedDevice`, stale doc lines,
+  a GPU smoke config with the trip at 600 Nm. Not verified on the Mac: GPU graph recapture.
 
 ## Final acceptance criteria
 

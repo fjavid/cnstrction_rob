@@ -1601,3 +1601,141 @@ Authoritative new evidence in `b5_exec/`: `execution_export.out`,
 `export_head_air.out`, `export_work_air.out`, `pd_comparison.json`,
 `pd_export_comparison.json`, `pd_export/` and `export_checks.json`.
 `reviewer_prompt.md` now describes the applied exporter and both entry points.
+
+### Filtered early curl and flow load target, 2026-12-16
+
+This supersedes the 711 Nm flow-mode load target and the 16-cycle shallow
+budget above. Fixed-time PD retains its 711 Nm target and controller. Only
+`heuristic_shallow.json` sets `motion.early_curl_stick_torque_nm: 1200`;
+`heuristic_deep.json` inherits it. Their budgets are 20 and 100 cycles.
+Idle power remains zero. Omitting the early-curl key disables branch building,
+filtering and switching, including the additional cycle fields.
+
+`episode.early_curl_update` filters the magnitude of joint 2's delivered
+torque every control interval, on the device, using
+`alpha = 1 - exp(-control_dt_s / 0.050)`. At 800 Hz alpha is 0.0246901.
+The filter runs through approach but can switch only during the cut.
+A 50 ms time constant passes 30.34% of a 10 Hz ripple and 17.43% at 18 Hz.
+In the four saved flow replays, cut peaks of 992.38, 1097.57, 1202.32 and
+453.49 Nm become 951.92, 1085.85, 1181.54 and 412.58 Nm. Cycle 51 has
+20 raw samples above 1200 Nm and no filtered crossing. These are offline
+signal measurements of the saved GPU histories, not new GPU runs.
+
+`dig.early_curl_branches` samples candidate exits at no more than 10 mm of
+lip path. Each uses the preceding cut track for heel pitch, the template's
+50 degree rising arc, 0.12 m lift, blend to park and nominal 3 s curl.
+Every branch passes `motion.build` with the exit joint configuration as its
+IK seed. Failed branches are dropped and their reasons recorded. The lookup
+selects the nearest earlier buildable exit. A crossing with no earlier
+buildable exit leaves the cut running and records the first such time.
+If torque is still above threshold once an exit becomes available, it can
+then switch. Rejected exits can make a fallback jump exceed 10 mm; the actual
+jump distance is recorded.
+
+The four replay actions build 40, 42, 46 and 47 branches and reject 30, 32,
+35 and 32. Candidate gaps are 9.80 to 9.97 mm. On this CPU, additional build
+time is 0.283 to 0.304 s per stroke, against 0.013 to 0.017 s for the nominal
+reference alone. Branch building occurs only for the selected stroke,
+after the chooser. It does not change candidate generation or scoring.
+
+Branch joint references are appended to each world's reference buffer.
+Preflight grows the buffer and recaptures CUDA bindings if needed. Filtering,
+lookup, the clock jump, cut arrival and the new curl clock all remain on the
+device. Each world's curl gets its own nominal duration and 2x deadline.
+The cut's 30 mm arrival and pitch checks use the selected exit, while the
+curl arrival and 50 mm tracking checks use the executed branch. The filter
+adds one controller interval of observation latency. CUDA capture with
+these new bindings still requires GPU verification.
+
+Cycle metrics and cylinder ledgers record the trip time, filtered torque,
+exit sample and pose, nominal cut-path fraction, clock position, jump
+distance, unavailable-exit time, rejected branches and build time.
+`save_cycle` exports the executed reference and phase owners. `plot_cycle`
+marks the exit and trip, and includes the filtered torque. The packed device
+clock remains in `execution_history`; `reference_progress` remaps the selected
+branch to the shortened reference. Recorded poses preserve the nominal cut
+samples before the backward jump. Captured soil uses the usual removal path.
+
+Early curls feed 1500 Nm into `update_load_limit`, giving
+`L * (1200 - 490) / (1500 - 490) = 0.7029703 * L`, a 29.7% reduction from
+the attempted stroke load before the unchanged clips and growth cap.
+The 0.15 L m update threshold, [0.20, 1.40] L m clips and 1.10 growth cap
+remain. The factor applies to the attempted load, not to the previous limit.
+
+The CPU selection for this change adds both execution files to the existing
+seven-file cylinder selection:
+
+```bash
+PYTHONPATH=src python -m pytest -q -p no:cacheprovider \
+  tests/test_earth_hole_v2_heuristic.py tests/test_earth_hole_v2_bed.py \
+  tests/test_earth_hole_removal.py tests/test_earth_hole_dig.py \
+  tests/test_earth_hole_v2_cylinder.py tests/test_earth_hole_v2_lip.py \
+  tests/test_earth_hole_robot.py tests/test_earth_hole_v2_execution.py \
+  tests/test_earth_hole_v2_early_curl.py -k 'not gpu'
+```
+
+The new coarse integration tests replace only the CUDA assertion in memory;
+all other assertions remain active. They are CPU diagnostics, not a numerical
+qualification. The tests run one lowered-threshold early curl and one cycle
+with the configured threshold, through the real chooser, MPM, removal,
+cylinder ledger and exporter. Evidence for this implementation is under
+`/private/tmp/claude-501/-Users-farhad-work-personal-cnstrction-rob/12ca5789-bd36-4f6c-99e4-72e513010395/scratchpad/codex/b5_curl/`.
+
+Compatibility checks against HEAD e56a518 are exact: all 64 first-study
+cases match; the 960 x 1 x 72 PD air history, nine saved arrays and movement
+metrics match; the 6800 x 1 x 72 coarse flow history with the early-curl key
+removed, 26 dig arrays, 27 post-removal arrays and all motion/soil metrics
+match. Maximum history differences are zero. The PD control kernel's AST is
+unchanged. `compatibility.json` contains the comparisons. The heel-pitch
+construction optimization also preserves all 175 branch references across
+the four replay actions, including 1750 reference arrays, bit for bit.
+
+A CPU device-kernel check also holds the branched clock at appended row 50000.
+With trip step 3197 and a 2400-step nominal curl, it expires at step 7997:
+exactly 6 s after the trip for a nominal 3 s curl. Only the curl's expiry flag
+is set. See `branch_timeout.py`, `branch_timeout.json` and `branch_timeout.out`.
+
+The final all-assertions-active, 19200-particle early-curl test passes at a
+260 Nm threshold. It trips at 3.99625 s and 260.9673 Nm, selects exit sample
+3176 (nominal time 3.970 s), and completes 49.0507% of the nominal cut path.
+The backward plan jump is 8.7046 mm. Cut arrival error is 6.6843 mm with
+0.007715 rad pitch error; maximum tracking error is 7.0313 mm. The curl takes
+3.000 s and arrives within 0.002032 mm. The cycle is feasible and valid,
+removes 0.106667 kg, and estimates 2296.020903 J of pump energy. Attempted load
+0.6996666 L m gives the next limit 0.4918448 L m. This is a deliberately lowered
+threshold for CPU code-path validation, not a recommended operating threshold.
+
+Its saved reference passes an exact check against the nominal cut for every
+sample before the jump, then starts at the recorded exit. The PNG was rendered
+and inspected. Saved source hashes match the final sources. See
+`full_final/coarse_2600/` and `trip_validation.json` in the evidence folder.
+
+The configured 1200 Nm coarse cycle also passes, without an early curl. It
+removes 5.440000 kg, estimates 2255.311176 J over 10.5 s including rests,
+and remains feasible and valid. Maximum dig tracking error is 2.0350 mm.
+Its 34 buildable branches take an extra 0.2047 s to construct. The ledger and
+exports are in `full_final/coarse_12000/`.
+
+The final nine-file CPU selection reports 157 passed, 2 failed and 3 GPU
+tests deselected in 3116.17 s. All six new early-curl cases and all twelve
+existing execution cases pass. The failures are the known controller
+energy-sum difference of 2.50349785e-7 J and the existing heuristic gate
+expectation, which omitted the unchanged 1.10 growth cap now reached with the
+1200 Nm target. It expected 1.039024 L m instead of the correct 0.77 L m. The
+orchestrator applied the one-line correction to
+`tests/test_earth_hole_v2_heuristic.py`, and the test now passes.
+
+Notes for later readers. The gate target follows the execution mode, not the
+early-curl key: any flow_elastic_time config runs the 1200 Nm gate, so a flow
+config without the key matches HEAD at the Episode level but not at the
+cylinder_episode level. After a trip, `execution_history[..., 0]` stays in
+packed branch rows, while `reference_progress` is remapped to cut-path rows.
+
+GPU smoke test of the early curl under graph replay (three shallow cycles with
+the trip lowered to 600 Nm):
+
+    EARTH_HOLE_CONFIG=configs/earth_hole_v2/early_curl_smoke.json EARTH_HOLE_RUN_NAME=early_curl_smoke \
+      EARTH_HOLE_SKIP_TESTS=1 EARTH_HOLE_SKIP_VIDEO=1 sbatch --account=def-mmehride_gpu scripts/narval/heuristic_shallow.sbatch
+See `full_final.out`, `full_final.xml`, `final_validation.json` and
+`gate_patch_test.out`. GPU capture, full-resolution early curls and the full
+20/100-cycle episodes remain unverified. `git diff --check` passes.

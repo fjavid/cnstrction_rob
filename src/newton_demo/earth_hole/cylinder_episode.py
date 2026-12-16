@@ -17,17 +17,17 @@ from .metrics import cylinder_fill
 
 ENERGY_KIND = "quasi-static estimate, not measured consumption"
 TEMPLATE_LIMIT = "reach limit of the stroke template; not a soil result"
-# User rule, 2026-12-14. The 711 Nm target corresponds to 22 mm cut-deadline
-# error in the supplied GPU deadline fit. The 30 mm gate stays.
-STICK_TORQUE_TARGET_NM = 711.
+# Flow rule, 2026-12-16: 80% of the 1500 Nm stick limit leaves stall margin.
+# Flow replay cut error grows only 0.0036 mm/Nm; PD's 711 Nm lag target no
+# longer protects an arrival. Keep that old target for fixed-time PD only.
+STICK_TORQUE_TARGET_NM = 1200.
 # Local-ground recalibration, 2026-12-15: T = 141.49*L + 492.54 Nm on
 # 150 of 221 GPU strokes with L >= .15; RMS residual 137.50 Nm. Round the
 # intercept to 10 Nm. This is a fitted baseline, not an unloaded measurement.
 UNLOADED_STICK_TORQUE_NM = 490.
 # Flat first cuts still measure about .70 L m and were feasible. Retain that
-# start and the previous clip scales: the active-stroke fit reaches 711 Nm at
-# 1.544 L m, above the 1.40 cap. The old deep safe/failing separation no longer
-# holds (.167455 feasible, .155488 failed); this gate is not a deadline bound.
+# start and the previous clip scales. The old deep safe/failing separation no
+# longer holds (.167455 feasible, .155488 failed); this is not a deadline bound.
 INITIAL_LOAD_LIMIT_L_M = .70
 MIN_LOAD_LIMIT_L_M, MAX_LOAD_LIMIT_L_M = .20, 1.40
 MIN_UPDATE_LOAD_L_M = .15
@@ -35,10 +35,13 @@ LOAD_LIMIT_GROWTH = 1.10
 LOAD_FORWARD_MARGIN_M = .05
 
 
-def update_load_limit(limit, load, peak_stick_torque_nm):
+def update_load_limit(limit, load, peak_stick_torque_nm, *, execution="flow_elastic_time", early_curl=False):
     if load < MIN_UPDATE_LOAD_L_M:
         return limit
-    proposed = load*(STICK_TORQUE_TARGET_NM-UNLOADED_STICK_TORQUE_NM)/max(
+    target = STICK_TORQUE_TARGET_NM if execution == "flow_elastic_time" else 711.
+    if early_curl and execution == "flow_elastic_time":
+        peak_stick_torque_nm = 1500.  # (1200-490)/(1500-490) = 0.70297 of the attempted load.
+    proposed = load*(target-UNLOADED_STICK_TORQUE_NM)/max(
         peak_stick_torque_nm-UNLOADED_STICK_TORQUE_NM, 1.)
     return float(np.clip(min(proposed, limit*LOAD_LIMIT_GROWTH), MIN_LOAD_LIMIT_L_M, MAX_LOAD_LIMIT_L_M))
 
@@ -348,7 +351,9 @@ def run_episode(config, output):
         reference = chosen.pop("reference")
         records, metrics, checks, kg = dig_step(episode, [reference], removed)
         peak_stick_torque = float(metrics[0]["dig"]["peak_delivered_torque_nm"][2])
-        load_limit = update_load_limit(load_limit, chosen["load_l_m"], peak_stick_torque)
+        load_limit = update_load_limit(load_limit, chosen["load_l_m"], peak_stick_torque,
+            execution=config["simulation"].get("execution", "pd_fixed_time"),
+            early_curl=metrics[0]["dig"].get("early_curl", False))
         episode.mpm.check_sparse_grid_rebuild_status()
         after = records["rest_after"]
         hole, fields = cylinder_fill(initial_points[0], after["particles"][0], masses, config, removed[0])
@@ -358,7 +363,8 @@ def run_episode(config, output):
             q = np.vstack([joint_field(record["history"][:, 0], "q"), record["final_q"][0]])
             actual_poses.append(forward(q, config))
         clearance = outline_clearance(np.concatenate(actual_poses), config)
-        path |= path_columns(reference["pose"], fields, config) | path_columns(actual_poses[0], fields, config)
+        used_reference = records["dig"].get("cycle_references", [reference])[0]
+        path |= path_columns(used_reference["pose"], fields, config) | path_columns(actual_poses[0], fields, config)
         feasible = metrics[0]["feasible"] and clearance["clear"]
         if not feasible:
             infeasible_cycles.append(index+1)
@@ -375,6 +381,7 @@ def run_episode(config, output):
         if "phase_durations" in metrics[0]["dig"]:
             row.update(execution=config["simulation"]["execution"],
                        phase_durations=metrics[0]["dig"]["phase_durations"])
+        row.update({key: value for key, value in metrics[0]["dig"].items() if key.startswith("early_curl")})
         # Commit the small cycle ledger before compression, plotting or the next step.
         write_json(output/"cycles"/f"{index+1:03d}.json", finite_json(row))
         report(output)

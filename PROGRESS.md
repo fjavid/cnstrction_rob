@@ -5092,3 +5092,84 @@ the load gate came from the PD lag (30 mm at about 966 Nm). Under flow mode the
 30 mm limit would need about 8,000 Nm, far above the 1,500 Nm stick limit, so
 the target no longer protects the arrival check and now ends the deep episode.
 The phase-time stretch never engaged in either episode.
+
+### Filtered early curl implementation, 2026-12-16
+
+The flow-mode load target is now 1200 Nm, 80% of the stick limit. The PD gate
+retains 711 Nm. The shallow budget is 20 cycles and the deep budget remains
+100. Idle power remains zero. The chooser, soil model and first-study
+configuration are unchanged.
+
+During a cut, a device-local 50 ms first-order filter monitors the magnitude
+of delivered stick torque. At 1200 Nm it switches that world to a prebuilt
+curl from the nearest earlier buildable exit. The template's rising arc,
+0.12 m lift, park blend and 3 s curl duration are retained. Branches pass the
+existing motion checks. A missing earlier exit leaves the cut running and is
+recorded. Cut arrival is measured at the exit; curl arrival, tracking and
+stretch limits follow the selected branch. Removal and cycle counting use
+the ordinary episode path. The ledger and plot mark the trip and actual exit.
+An early curl feeds 1500 Nm back to the gate, so its proposed next load is
+70.297% of the attempted load before clips and the growth cap.
+
+Offline filtering of the four GPU flow replay histories changes cut torque
+peaks from 992.38/1097.57/1202.32/453.49 Nm to
+951.92/1085.85/1181.54/412.58 Nm. Cycle 51 has 20 raw threshold crossings
+and none after filtering. The filter passes 30.34% to 17.43% of the amplitude
+at 10 to 18 Hz. A CPU device-kernel test rejects a 5 ms, 1500 Nm spike on a
+1100 Nm baseline: filtered peak 1138.07 Nm. A sustained 1500 Nm load trips
+at 15 ms and 1203.67 Nm. A separate world with no exit continues cutting and
+records that condition.
+
+The replay actions build 40/42/46/47 curl branches, rejecting 30/32/35/32
+through the existing checks. Candidate and buildable exit gaps are at most
+9.97 mm in those four cases. Extra construction time is 0.283 to 0.304 s per
+stroke on this CPU. Earlier rejected regions have no available escape;
+other strokes can have larger fallback gaps. The selected jump distance and
+all branch rejections are recorded rather than hidden.
+
+GPU execution, CUDA recapture and full-resolution early-curl soil behavior
+remain unverified. No new GPU episode or cluster command was run.
+
+Compatibility against HEAD e56a518 is exact for all 64 first-study cases,
+the 960-row deterministic PD air history and metrics, and the 6800-row
+coarse flow history and all metrics without the early-curl key. The latter
+also matches all post-removal particle/state arrays. Maximum history
+differences are zero. The PD controller kernel itself is unchanged.
+The branch-construction optimization preserves all 175 replay branch
+references and 1750 arrays exactly while reducing build time to the
+0.283 to 0.304 s reported above.
+
+The final coarse CPU trip case passes with all assertions active except the
+in-memory CUDA assertion bypass. At the deliberately lowered 260 Nm threshold,
+it trips at 3.99625 s and 260.9673 Nm after 49.0507% of the nominal cut path.
+Its plan jumps back 8.7046 mm. Cut arrival error is 6.6843 mm, maximum tracking
+error 7.0313 mm, and curl duration 3.000 s. It is feasible and valid, removes
+0.106667 kg, and estimates 2296.020903 J of pump energy. The next load limit is
+0.4918448 L m from an attempted 0.6996666 L m. The ledger, exact pre-trip
+reference samples and marked plot are verified in `b5_curl/full_final/coarse_2600/`;
+`trip_validation.json` includes the measurements and source-hash check.
+
+The configured 1200 Nm coarse CPU cycle also passes without an early curl:
+5.440000 kg removed, 2255.311176 J estimated pump energy, 10.5 s including
+rests, and feasible/valid. Maximum dig tracking error is 2.0350 mm, and
+constructing its 34 branches adds 0.2047 s.
+
+The final requested CPU selection completes in 3116.17 s with 157 passed,
+2 failed and 3 GPU cases deselected. All six early-curl cases and twelve
+existing execution cases pass. One failure is the known controller energy
+sum difference of 2.50349785e-7 J. The other is the heuristic gate test's
+uncapped expectation, now exposed by the 1200 Nm target: the unchanged
+growth cap correctly gives 0.77 L m rather than 1.039024 L m. That test is
+outside the authorized edit scope, so its one-line correction remains a
+proposed patch in the scratch evidence folder. The corrected assertion
+passes in a scratch copy. `git diff --check` passes. Full GPU execution and
+the 20/100-cycle episodes still require verification.
+
+Follow-up, 2026-12-16. The orchestrator applied the one-line gate-test
+correction above; the heuristic gate test passes. A fresh Claude review found
+no blockers. Following its suggestions, the graph recapture after the reference
+arrays grow now runs inside `wp.ScopedDevice`, like the first capture, and a
+GPU smoke config (`configs/earth_hole_v2/early_curl_smoke.json`, trip at
+600 Nm, three cycles) checks the trip, jump and recapture under graph replay.
+`scripts/narval/heuristic_shallow.sbatch` takes `EARTH_HOLE_CONFIG` and
+`EARTH_HOLE_RUN_NAME` overrides for it.

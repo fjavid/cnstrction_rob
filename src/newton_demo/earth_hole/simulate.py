@@ -61,6 +61,9 @@ def plot_cycle(record, reference, metrics, config, path, label):
     for joint, name in enumerate(JOINTS):
         axes[1, 0].plot(times, torque[:, joint], color=JOINT_COLORS[joint], linewidth=1., label=name)
         axes[1, 1].plot(times, joint_field(history, "cap_pressure")[:, joint]/1e6, color=JOINT_COLORS[joint], linewidth=1., label=name)
+    if "filtered_stick_torque_nm" in record:
+        axes[1, 0].plot(times, record["filtered_stick_torque_nm"][:, 0], color=ORANGE,
+                        linestyle=":", linewidth=1.4, label="filtered |stick|")
     axes[1, 0].legend(frameon=False, fontsize=8, ncol=2)
     style(axes[1, 0], "Delivered joint torque (N m)", "Time (s)")
     axes[1, 1].legend(frameon=False, fontsize=8, ncol=2)
@@ -72,6 +75,15 @@ def plot_cycle(record, reference, metrics, config, path, label):
         for step in reference["deadline_steps"]:
             if np.isfinite(step):
                 axis.axvline(step*dt, color="#bbbbbb", linewidth=.7, zorder=0)
+        if metrics.get("early_curl"):
+            axis.axvline(metrics["early_curl_trip_time_s"], color=AQUA, linestyle="--", linewidth=1.)
+    if metrics.get("early_curl"):
+        exit_pose = np.asarray(metrics["early_curl_exit_pose"])
+        exit_point = world_point(exit_pose, config)
+        axes[0, 0].plot(exit_point[0], exit_point[1], "o", color=AQUA, label="early curl exit")
+        axes[0, 1].plot(exit_pose[0], exit_pose[1], "o", color=AQUA, label="early curl exit")
+        for axis in axes[0, :2]:
+            axis.legend(frameon=False, fontsize=8)
     figure.suptitle(f"{label}: actual Newton rigid states against the reference. Energy is a quasi-static estimate",
                     fontsize=10, color=INK, x=.01, ha="left")
     figure.tight_layout()
@@ -84,6 +96,8 @@ SNAPSHOT_STEP_M = 1e-4
 
 def save_cycle(output, name, config, reference, record, metrics, label, extra=None):
     """Write the actual states of one cycle and what a replay needs to draw them."""
+    if "cycle_references" in record:
+        reference = record["cycle_references"][0]
     if record.get("execution") == "flow_elastic_time":
         # Use the executed clock; finite_json exports unreached deadlines as null.
         progress = record["reference_progress"][:, 0]
@@ -91,7 +105,8 @@ def save_cycle(output, name, config, reference, record, metrics, label, extra=No
         deadlines[deadlines < 0] = np.nan
         reference = {**reference, "pose": record["reference_pose"][:, 0],
                      "times": np.arange(len(progress))*config["simulation"]["control_dt_s"],
-                     "phase": reference["phase"][np.floor(progress).astype(int)],
+                     "phase": (record["reference_phase"][:, 0] if "reference_phase" in record else
+                               reference["phase"][np.floor(progress).astype(int)]),
                      "deadline_steps": deadlines}
     output = Path(output)/name
     output.mkdir(parents=True, exist_ok=True)

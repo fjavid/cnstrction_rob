@@ -25,7 +25,7 @@ unset PIP_CONFIG_FILE PYTHONPATH EBPYTHONPREFIXES
 source "${EARTH_HOLE_ENV:-.venv}/bin/activate"
 export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
 export PYTHONPATH=src
-output="results/earth_hole_v2/heuristic_shallow_${SLURM_JOB_ID}"
+output="results/earth_hole_v2/${EARTH_HOLE_RUN_NAME:-heuristic_shallow}_${SLURM_JOB_ID}"
 mkdir -p "$output"
 status=0
 step() { echo; echo "=== $1 ($(date +%T))"; }
@@ -41,7 +41,7 @@ if [[ "${EARTH_HOLE_SKIP_TESTS:-0}" != 1 ]]; then
 fi
 step "One persistent episode, no dumping"
 timeout 2400s python -m newton_demo.earth_hole.cylinder_episode \
-  --config configs/earth_hole_v2/heuristic_shallow.json --output "$output" \
+  --config "${EARTH_HOLE_CONFIG:-configs/earth_hole_v2/heuristic_shallow.json}" --output "$output" \
   2>&1 | tee "$output/episode.log" || status=$?
 step "Report completed cycles, including a timed-out episode"
 python -m newton_demo.earth_hole.cylinder_episode --report-only --output "$output" \

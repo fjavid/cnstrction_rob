@@ -185,6 +185,7 @@ def control(index: wp.array[int], q: wp.array[float], qd: wp.array[float],
 FLOW_POSITION_GAIN = 400.  # 1/s; speed gain is the existing kd [Nm s/rad]
 CLOCK_FULL_ERROR_M = .010
 CLOCK_STOP_ERROR_M = .020
+EARLY_CURL_FILTER_S = .050  # 10-18 Hz replay ripple is attenuated to 30-17%.
 
 
 @wp.func
@@ -287,6 +288,45 @@ def elastic_advance(index: wp.array[int], rate: wp.array[float], progress: wp.ar
             finish_qd[world, j] = qd[4*world+j]
 
 
+@wp.kernel
+def early_curl_update(index: wp.array[int], history: wp.array3d[float], alpha: float, threshold: float,
+    filtered: wp.array[float], filtered_history: wp.array2d[float], cut_phase: wp.array[int],
+    progress: wp.array[float], phase: wp.array[int], phase_start: wp.array[int],
+    lookup: wp.array2d[int], exit_lookup: wp.array2d[int], curl_steps: wp.array[int],
+    deadlines: wp.array2d[int], ends: wp.array2d[int], arrivals: wp.array2d[int], done: wp.array[int],
+    trip_step: wp.array[int], trip_torque: wp.array[float], trip_row: wp.array[float],
+    exit_row: wp.array[int], branch_row: wp.array[int], unavailable_step: wp.array[int]):
+    world = wp.tid()
+    step = index[0]
+    value = filtered[world]+alpha*(wp.abs(history[step-1, world, 22])-filtered[world])
+    filtered[world] = value
+    filtered_history[step-1, world] = value
+    cut = cut_phase[world]
+    if cut < 0 or phase[world] != cut or done[world] != 0 or trip_step[world] >= 0:
+        return
+    if value < threshold:
+        return
+    row = progress[world]
+    branch = lookup[int(row), world]
+    if branch < 0:
+        if unavailable_step[world] < 0:
+            unavailable_step[world] = step
+        return
+    trip_step[world] = step
+    trip_torque[world] = value
+    trip_row[world] = row
+    exit_row[world] = exit_lookup[int(row), world]
+    branch_row[world] = branch
+    arrivals[world, cut] = step
+    # The curl's own clock and 2x timeout start here, independently in each world.
+    ends[world, cut] = branch
+    deadlines[world, cut+1] = branch+curl_steps[world]
+    ends[world, cut+1] = branch+curl_steps[world]
+    phase[world] = cut+1
+    phase_start[world] = step
+    progress[world] = float(branch)
+
+
 class Episode:
     """Machine state that persists across cycles; one cycle reference per world at a time."""
 
@@ -296,6 +336,7 @@ class Episode:
         self.execution = sim.get("execution", "pd_fixed_time")
         assert self.execution in ("pd_fixed_time", "flow_elastic_time")
         self.elastic = self.execution == "flow_elastic_time"
+        self.early_curl_enabled = self.elastic and "early_curl_stick_torque_nm" in config["motion"]
         self.device = initialize(sim["device"])
         self.statics = [*statics, *(site_walls(config) if "soil" in config else [])]
         statics = self.statics
@@ -374,12 +415,30 @@ class Episode:
         self.sampled_q = wp.zeros_like(self.qref)
         self.sampled_v = wp.zeros_like(self.vref)
         self.zero_kp = wp.zeros(4, dtype=float)
+        if self.early_curl_enabled:
+            self.filtered_stick = wp.zeros(worlds, dtype=float)
+            self.filtered_stick_history = wp.zeros((self.maximum_controls, worlds), dtype=float)
+            self.early_cut_phase = wp.full(worlds, -1, dtype=int)
+            self.curl_steps = wp.zeros(worlds, dtype=int)
+            self.branch_lookup = wp.full((rows, worlds), -1, dtype=int)
+            self.exit_lookup = wp.full((rows, worlds), -1, dtype=int)
+            self.trip_step = wp.full(worlds, -1, dtype=int)
+            self.trip_torque = wp.zeros(worlds, dtype=float)
+            self.trip_row = wp.zeros(worlds, dtype=float)
+            self.exit_row = wp.full(worlds, -1, dtype=int)
+            self.branch_row = wp.full(worlds, -1, dtype=int)
+            self.unavailable_step = wp.full(worlds, -1, dtype=int)
 
     def clear_execution(self):
         for array in (self.progress, self.clock_rate, self.phase_index, self.phase_start,
                       self.phase_expired, self.execution_done, self.finish_step, self.execution_history):
             array.zero_()
         self.phase_arrivals.fill_(-1)
+        if self.early_curl_enabled:
+            for array in (self.filtered_stick, self.filtered_stick_history, self.trip_torque, self.trip_row):
+                array.zero_()
+            for array in (self.trip_step, self.exit_row, self.branch_row, self.unavailable_step):
+                array.fill_(-1)
 
     def make_soil_buffers(self):
         from .contact import SERIES
@@ -512,6 +571,15 @@ class Episode:
                     self.phase_count, self.phase_arrivals, self.phase_expired, self.execution_done,
                     self.finish_step, self.state0.joint_q, self.state0.joint_qd, self.finish_q, self.finish_qd],
                     device=self.device)
+                if self.early_curl_enabled:
+                    wp.launch(early_curl_update, dim=self.worlds, inputs=[self.control_index, self.history,
+                        1.-np.exp(-sim["control_dt_s"]/EARLY_CURL_FILTER_S),
+                        self.config["motion"]["early_curl_stick_torque_nm"], self.filtered_stick,
+                        self.filtered_stick_history, self.early_cut_phase, self.progress, self.phase_index,
+                        self.phase_start, self.branch_lookup, self.exit_lookup, self.curl_steps,
+                        self.phase_deadlines, self.phase_ends, self.phase_arrivals, self.execution_done,
+                        self.trip_step, self.trip_torque, self.trip_row, self.exit_row, self.branch_row,
+                        self.unavailable_step], device=self.device)
         wp.launch(increment, dim=1, inputs=[self.coupling_index], device=self.device)
 
     def advance(self):
@@ -584,10 +652,20 @@ class Episode:
         couplings = controls*sim["control_dt_s"]/sim["coupling_dt_s"]
         assert np.isclose(couplings, round(couplings)), "A cycle must be a whole number of coupling steps"
         couplings = round(couplings)
+        branch_plans = self.load_curl_branches(references) if self.early_curl_enabled else None
         for array, key in [(self.qref, "q"), (self.vref, "qd")]:
-            values = np.stack([ref[key] for ref in references], axis=1)
-            tail = values[-1:] if key == "q" else np.zeros_like(values[-1:])
-            array.assign(np.concatenate([values, np.repeat(tail, self.maximum_controls-controls, axis=0)]))
+            if branch_plans is None:
+                values = np.stack([ref[key] for ref in references], axis=1)
+                tail = values[-1:] if key == "q" else np.zeros_like(values[-1:])
+                array.assign(np.concatenate([values, np.repeat(tail, self.maximum_controls-controls, axis=0)]))
+            else:
+                values = np.zeros(array.shape, dtype=np.float32)
+                for world, (ref, plan) in enumerate(zip(references, branch_plans)):
+                    packed = np.concatenate([ref[key], *[b["reference"][key] for b in plan["branches"]]])
+                    values[:len(packed), world] = packed
+                    if key == "q":
+                        values[len(packed):, world] = packed[-1]
+                array.assign(values)
         self.clear_logs()
         if self.elastic:
             shape = (self.worlds, self.maximum_controls+1)
@@ -636,6 +714,8 @@ class Episode:
                 finish_qd=self.finish_qd.numpy().copy(),
                 reference_pose=np.stack([np.column_stack([np.interp(progress[:, w], np.arange(len(ref["times"])),
                     ref["pose"][:, j]) for j in range(4)]) for w, ref in enumerate(references)], axis=1))
+            if branch_plans is not None:
+                self.record_curl_branches(record, references, branch_plans)
         if self.mpm is not None:
             final = self.particles()
             record.update(particles=final["positions"], particle_velocities=final["velocities"],
@@ -654,10 +734,93 @@ class Episode:
         self.elapsed_s += controls*sim["control_dt_s"]
         return record
 
+    def load_curl_branches(self, references):
+        from .dig import early_curl_branches
+        plans = [early_curl_branches(ref, self.config) for ref in references]
+        lookup = np.full((self.maximum_controls+1, self.worlds), -1, dtype=np.int32)
+        exits = lookup.copy()
+        counts, cuts, sizes = [], [], []
+        for world, (ref, plan) in enumerate(zip(references, plans)):
+            offset = len(ref["times"])
+            counts.append(0)
+            cuts.append(1 if ref["phase_names"] == ["approach", "cut", "curl"] else -1)
+            for branch in plan["branches"]:
+                branch["offset"] = offset
+                lookup[branch["exit_step"]:, world] = offset
+                exits[branch["exit_step"]:, world] = branch["exit_step"]
+                counts[-1] = len(branch["reference"]["times"])-1
+                offset += counts[-1]+1
+            sizes.append(offset)
+        self.branch_lookup.assign(lookup)
+        self.exit_lookup.assign(exits)
+        self.curl_steps.assign(np.asarray(counts, dtype=np.int32))
+        self.early_cut_phase.assign(np.asarray(cuts, dtype=np.int32))
+        if max(sizes) > self.qref.shape[0]:
+            # Only preflight reallocates. Recapture bindings before stepping; the
+            # graph's filter, lookup, jump and clock never copy state to the host.
+            self.qref = wp.zeros((max(sizes), self.worlds, 4), dtype=float, device=self.device)
+            self.vref = wp.zeros_like(self.qref)
+            if self.graph is not None:
+                with wp.ScopedDevice(self.device), wp.ScopedCapture(device=self.device) as capture:
+                    self.coupled_step()
+                self.graph = capture.graph
+        return plans
+
+    def record_curl_branches(self, record, references, plans):
+        from .dig import branched_reference
+        used, rows = [], []
+        trips, torques, exits = self.trip_step.numpy(), self.trip_torque.numpy(), self.exit_row.numpy()
+        trip_rows, unavailable = self.trip_row.numpy(), self.unavailable_step.numpy()
+        dt = self.config["simulation"]["control_dt_s"]
+        phase = np.zeros(record["reference_progress"].shape, dtype=np.int32)
+        for world, (reference, plan) in enumerate(zip(references, plans)):
+            branch = next((b for b in plan["branches"] if b["exit_step"] == exits[world]), None)
+            selected = branched_reference(reference, branch) if branch is not None else reference
+            used.append(selected)
+            progress = record["reference_progress"][:, world]
+            phase[:, world] = reference["phase"][np.minimum(progress.astype(int), len(reference["phase"])-1)]
+            fraction = None
+            if "cut" in reference["phase_names"]:
+                cut = reference["phase_names"].index("cut")
+                first = int(np.flatnonzero(reference["phase"] == cut-1)[-1]) if cut else 0
+                last = reference["deadline_steps"][cut]
+                path = world_point(reference["pose"][first:last+1], self.config)
+                distance = np.r_[0., np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
+                fraction = (float(np.interp(progress[-1]-first, np.arange(len(distance)), distance)/distance[-1])
+                            if distance[-1] > 0 else float(progress[-1] >= last))
+            jump = None
+            if branch is not None:
+                on_branch = progress >= branch["offset"]
+                progress[on_branch] += branch["exit_step"]-branch["offset"]
+                # Until the jump the lip really followed the nominal cut, even
+                # the few samples just ahead of the chosen earlier exit.
+                record["reference_pose"][on_branch, world] = np.column_stack([
+                    np.interp(progress[on_branch], np.arange(len(selected["times"])), selected["pose"][:, j]) for j in range(4)])
+                phase[on_branch, world] = 2
+                at_trip = np.array([np.interp(trip_rows[world], np.arange(len(reference["times"])),
+                                             reference["pose"][:, j]) for j in range(4)])
+                jump = float(np.linalg.norm(world_point(at_trip, self.config)-
+                                            world_point(reference["pose"][exits[world]], self.config)))
+            rows.append({"early_curl": branch is not None,
+                "early_curl_trip_time_s": float(trips[world]*dt) if branch is not None else None,
+                "early_curl_filtered_stick_torque_nm": float(torques[world]) if branch is not None else None,
+                "early_curl_exit_step": int(exits[world]) if branch is not None else None,
+                "early_curl_exit_pose": reference["pose"][exits[world]].tolist() if branch is not None else None,
+                "early_curl_trip_clock_s": float(trip_rows[world]*dt) if branch is not None else None,
+                "early_curl_jump_m": jump,
+                "early_curl_cut_fraction": branch["cut_fraction"] if branch is not None else fraction,
+                "early_curl_no_buildable_exit_time_s": float(unavailable[world]*dt) if unavailable[world] >= 0 else None,
+                "early_curl_branch_count": len(plan["branches"]), "early_curl_rejected_branches": plan["rejected"],
+                "early_curl_build_seconds": plan["build_seconds"]})
+        record.update(cycle_references=used, early_curl=rows, reference_phase=phase,
+                      filtered_stick_torque_nm=self.filtered_stick_history.numpy()[:len(record["times"])].copy())
+
 
 def cycle_metrics(record, reference, config, world=0):
     """Tracking, deadline arrival, actuator limits and estimated pump input of one cycle."""
     sim, limits, hyd = config["simulation"], config["motion"], config["hydraulics"]
+    if "cycle_references" in record:
+        reference = record["cycle_references"][world]
     dt = sim["control_dt_s"]
     history = record["history"][:, world].astype(float)
     elastic = record.get("execution") == "flow_elastic_time"
@@ -691,7 +854,8 @@ def cycle_metrics(record, reference, config, world=0):
                         "arrived": bool(reached and position_error <= limits["arrival_tolerance_m"]
                                         and pitch_error <= limits["arrival_pitch_tolerance_rad"])})
         if elastic:
-            end = int(np.flatnonzero(reference["phase"] == p)[-1])
+            end = int(reference["phase_end_steps"][p] if "phase_end_steps" in reference else
+                      np.flatnonzero(reference["phase"] == p)[-1])
             started = bool(np.all(record["phase_arrival_steps"][world, :p] >= 0) and actual_start <= len(history))
             durations.append({"phase": name, "nominal_duration_s": float((nominal_step-previous_end)*dt),
                 "actual_duration_s": float((sample-actual_start)*dt) if started else None,
@@ -713,7 +877,8 @@ def cycle_metrics(record, reference, config, world=0):
         reasons.append("pump_flow")
     if not np.isfinite(history).all():
         reasons.append("nonfinite_state")
-    return {**({"execution": record["execution"], "phase_durations": durations,
+    return {**(record["early_curl"][world] if "early_curl" in record else {}),
+            **({"execution": record["execution"], "phase_durations": durations,
                 "reference_completed": bool(record["reference_progress"][len(history), world] >= len(reference["times"])-1)}
                if elastic else {}),
             "duration_s": float(len(history)*dt), "maximum_tracking_error_m": float(error.max()),

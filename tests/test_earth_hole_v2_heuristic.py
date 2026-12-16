@@ -34,7 +34,7 @@ def test_second_study_centre_and_unchanged_first_study_and_lip_pilot():
 
 def test_load_limit_drops_immediately_rises_slowly_clips_and_ignores_tiny_loads():
     assert UNLOADED_STICK_TORQUE_NM == 490.
-    expected = .6*(STICK_TORQUE_TARGET_NM-490)/(900-490)
+    expected = min(.6*(STICK_TORQUE_TARGET_NM-490)/(900-490), .7*1.10)
     assert update_load_limit(.7, .6, 900.) == pytest.approx(expected)
     assert update_load_limit(.7, .9, 500.) == pytest.approx(.77)
     assert update_load_limit(.7, .72, STICK_TORQUE_TARGET_NM) == pytest.approx(.72)

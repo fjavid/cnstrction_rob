@@ -112,6 +112,22 @@ replanning every cycle.
   - The 30 mm arrival check and the 50 mm tracking limit stay, now applied at
     the stretched phase ends. A phase that cannot finish within its stretch
     limit misses its deadline and the cycle is infeasible.
+- User decisions, 2026-12-16, after the first flow-mode episodes (Narval jobs
+  12474212 and 12474213). Every cycle was feasible and valid. The shallow hole
+  ended at 2.04 % after 16 cycles. The deep hole stopped at 8.64 % because the
+  load gate rejected every stroke. Under flow valves the cut error grows by
+  0.0036 mm per Nm of stick torque (4.3 mm at 1,118 Nm), so the gate's 711 Nm
+  target, set for the PD lag, no longer protects the arrival check.
+  - The load gate's stick torque target rises from 711 to 1,200 Nm, 80 % of
+    the 1,500 Nm stick limit. The gate now keeps strokes away from stalling
+    the stick, not from a tracking lag.
+  - Early curl. During the cut, when the stick torque reaches 1,200 Nm, the
+    bucket stops cutting and curls out from where it is. The bite is shorter
+    but the cycle stays feasible and counts. The cycle records that it curled
+    early, when, and how much of the cut it completed. A stroke that curled
+    early tells the gate it was too heavy.
+  - The shallow hole's cycle budget rises from 16 to 20.
+  - Time is still reported and not charged: no idle power cost.
 - No disposal rule and no dumping (user decisions, 2026-12-13). Dumping is
   treated as a separate problem and is not simulated. A cycle is approach, dig,
   lift. The soil in the lifted bucket is taken out of the simulation (R9).
