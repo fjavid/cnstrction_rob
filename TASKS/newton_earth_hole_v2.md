@@ -252,7 +252,11 @@ valves and stretching phase times for this study (`0744db3`, review round 8 no b
 GPU replay (job 12466462) restarted cycles 6, 12, 51 and 60 from saved soil. PD reproduced the
 recorded cut errors (33.1, 31.7, 35.4 and 14.7 mm against 33.1, 34.1, 37.5 and 14.4 mm) and
 failed the same three strokes. Flow mode cut errors were 3.6, 4.4, 4.7 and 1.5 mm, all feasible
-and valid, at nominal phase times. Full episodes in flow mode are next.
+and valid, at nominal phase times. Full episodes in flow mode (jobs 12474212 and 12474213):
+every cycle feasible and valid. Shallow used all 16 cycles and ended at 2.04 %, just short of
+2 %. Deep stopped at cycle 42 with 8.64 % fill because the load gate, still tuned to the PD lag
+(711 Nm target), rejected every candidate. Under flow mode the cut error is 0.0036 mm per Nm.
+Waiting on a user decision about the load gate and the shallow cycle budget.
 
 Scope: the terrain-reading heuristic adapted to the cylinder-fit rule and the deeper cut range, run
 as full episodes.

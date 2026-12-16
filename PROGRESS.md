@@ -5065,3 +5065,30 @@ The 1 s rest before each stroke reports `unaccounted_soil_momentum` in both
 modes (momentum residual fraction about 5e8 over a near-zero reference,
 kinetic energy 9e-7 J, bed settled). This is a restart artifact of starting
 from zero particle velocities; the strokes themselves report valid physics.
+
+### Full episodes in flow mode, 2026-12-15
+
+Commit `e1226f7`, Narval jobs 12474212 (shallow, 43 min) and 12474213 (deep,
+1 h 19 min), both exit 0, tests skipped (they passed in job 12466462), deep
+without video. Copies verified: 444 and 596 files.
+
+Shallow hole (0.3 m by 0.10 m): 16 of 16 cycles used, every one feasible and
+valid. Final fill 2.04 %, best 2.04 %, against the 2 % pass line, so the hole
+did not pass on the cycle budget. Removed 51.1 kg at 724 J per kg. Fill rose
+between some late strokes (2.35, 2.75, 2.86 % for cycles 12 to 14), so soil
+falls back in. The PD run on the same code passed in 14 cycles at 1.89 %.
+
+Deep hole (0.4 m by 0.25 m): 42 cycles, every one feasible and valid, stopped
+at 8.64 % fill on `no_feasible_stroke`. All candidates of the last choice were
+rejected by the load gate (1,343 load-limit rejections over the episode). The
+gate limit had fallen to its 0.20 floor after cycle 42 drew 858 Nm against the
+711 Nm target, while the remaining strokes read L near 0.95. Removed 143.5 kg
+at 686 J per kg. Smallest soil depth under the bucket path 0.201 m.
+
+Over the 58 flow-mode strokes the cut-deadline error follows the peak stick
+torque at 0.0036 mm per Nm (correlation 0.928), against 0.0313 mm per Nm under
+PD. The largest values were 1,118 Nm and 4.3 mm. The 711 Nm torque target in
+the load gate came from the PD lag (30 mm at about 966 Nm). Under flow mode the
+30 mm limit would need about 8,000 Nm, far above the 1,500 Nm stick limit, so
+the target no longer protects the arrival check and now ends the deep episode.
+The phase-time stretch never engaged in either episode.
