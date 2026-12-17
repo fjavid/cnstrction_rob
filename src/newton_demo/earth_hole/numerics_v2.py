@@ -37,12 +37,37 @@ SECONDS_PER_CYCLE = 7001/57
 TIME_LIMITS = {name: 300*math.ceil((21*SECONDS_PER_CYCLE*ratio*1.30+300)/300)
                for name, ratio in COST_RATIOS.items()}
 
+GRID30_BASE = CASES["grid_30mm"][1]
+GRID30_CASES = {
+    "grid30_nominal": ("30 mm grid, 27 per cell (nominal)", GRID30_BASE),
+    "grid30_repeat": ("identical 30 mm nominal repeat", GRID30_BASE),
+    "grid30_seed_1": ("30 mm grid, particle sampling seed 1", merge(GRID30_BASE, CASES["seed_1"][1])),
+    "grid30_seed_2": ("30 mm grid, particle sampling seed 2", merge(GRID30_BASE, CASES["seed_2"][1])),
+    "grid30_dt_2p5ms": ("30 mm grid, coupling step 2.5 ms", merge(GRID30_BASE, CASES["dt_2p5ms"][1])),
+    "grid_25mm": ("25 mm grid, 27 per cell, 5 ms, 50 iterations",
+                  {"simulation": {"grid_spacing_m": .025, "particle_spacing_m": .025/3}}),
+}
+CASE_SETS = {"default": CASES, "grid30": GRID30_CASES}
+# Job 12614390 timings.json: grid_30mm stroke and eight-cycle episode.
+# Scale the half-step case by the measured dt_2p5ms / nominal_40mm ratios,
+# separately for the stroke and episode per-cycle cost (14 versus 13 cycles).
+# At 27 particles/cell the 25 mm bed has 2,211,840 / 1,280,000 = 1.728x particles.
+GRID30_STROKE_SECONDS = 146.95240875706077
+GRID30_SECONDS_PER_CYCLE = 1302.0380684360862/8
+GRID30_COST_RATIOS = dict.fromkeys(GRID30_CASES, (1., 1.))
+GRID30_COST_RATIOS.update({
+    "grid30_dt_2p5ms": (179.9083753139712/104.63717227475718,
+                       (2551.5208164108917/14)/(1599.6888815299608/13)),
+    "grid_25mm": ((.03/.025)**3, (.03/.025)**3),
+})
+
 
 def bed_cell_capacity(config):
     """Power of two covering the bed plus two MPM support cells on every face.
 
     ceil([1.6, 1.6, .5]/h) + 4 gives 32,912 cells at 40 mm and
-    70,644 at 30 mm. Rounding up gives 65,536 and 131,072. The runtime
+    70,644 at 30 mm, or 110,976 at 25 mm. Rounding up gives 65,536,
+    131,072 and 131,072 respectively. The runtime
     sparse-grid check still detects overflow when the soil moves.
     """
     site = config["site"]
@@ -51,18 +76,30 @@ def bed_cell_capacity(config):
     return 1 << (cells-1).bit_length()
 
 
-def case_overrides(name):
-    override = merge(NO_SNAPSHOTS, CASES[name][1])
+def case_overrides(name, case_set="default"):
+    override = merge(NO_SNAPSHOTS, CASE_SETS[case_set][name][1])
     config = load_config(CONFIG, override)
     return merge(override, {"simulation": {"cells_per_world": bed_cell_capacity(config)}})
 
 
-def case_plan():
-    return [{"index": index, "case": name,
-             "cells_per_world": case_overrides(name)["simulation"]["cells_per_world"],
-             "time_limit_s": TIME_LIMITS[name],
-             "expected_gpu_hours_at_20_cycles": 21*SECONDS_PER_CYCLE*COST_RATIOS[name]/3600}
-            for index, name in enumerate(CASES)]
+def case_plan(case_set="default"):
+    rows = []
+    for index, name in enumerate(CASE_SETS[case_set]):
+        row = {"index": index, "case": name,
+               "cells_per_world": case_overrides(name, case_set)["simulation"]["cells_per_world"]}
+        if case_set == "grid30":
+            stroke_ratio, cycle_ratio = GRID30_COST_RATIOS[name]
+            stroke = GRID30_STROKE_SECONDS*stroke_ratio
+            cycle = GRID30_SECONDS_PER_CYCLE*cycle_ratio
+            seconds = stroke+20*cycle
+            row.update(time_limit_s=300*math.ceil((seconds*1.30+300)/300),
+                       expected_gpu_hours_at_8_cycles=(stroke+8*cycle)/3600)
+        else:
+            seconds = 21*SECONDS_PER_CYCLE*COST_RATIOS[name]
+            row["time_limit_s"] = TIME_LIMITS[name]
+        row["expected_gpu_hours_at_20_cycles"] = seconds/3600
+        rows.append(row)
+    return rows
 
 
 def run_frozen(config, output):
@@ -110,21 +147,22 @@ def run_frozen(config, output):
     return result
 
 
-def run_cases(output, names=None, overrides=None):
+def run_cases(output, names=None, overrides=None, case_set="default"):
     """One independent frozen stroke and one independent episode per case."""
     output = Path(output)
-    for name in names or CASES:
+    for name in names or CASE_SETS[case_set]:
         folder = output/name
         folder.mkdir(parents=True, exist_ok=True)
         assert not (folder/"case.json").exists(), "Use a fresh output folder"
-        override = merge(case_overrides(name), overrides or {})
+        override = merge(case_overrides(name, case_set), overrides or {})
         sources = sorted((ROOT/"src/newton_demo/earth_hole").glob("*.py"))
-        write_json(folder/"case.json", {"case": name, "override": override, "plan": case_plan(),
+        write_json(folder/"case.json", {"case": name, "case_set": case_set, "override": override, "plan": case_plan(case_set),
                    "source_sha256": {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sources}})
         timings = {}
         for measurement in ("stroke", "episode"):
             command = [sys.executable, "-m", "newton_demo.earth_hole.numerics_v2", "--measurement", measurement,
-                       "--case", name, "--output", str(folder/measurement), "--override", json.dumps(override)]
+                       "--case-set", case_set, "--case", name, "--output", str(folder/measurement),
+                       "--override", json.dumps(override)]
             started = time.perf_counter()
             with (folder/f"{measurement}.log").open("w") as log:
                 code = subprocess.call(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
@@ -165,6 +203,25 @@ def read_stroke(folder, fine=False):
     hole, fields = cylinder_fill(initial, state["particles"][0],
                                 np.full(len(initial), float(state["particle_mass"])), config, state["removed"][0])
     return dict(result, hole=hole, simulation=config["simulation"]), fields
+
+
+def failure_reasons(row):
+    reasons = []
+    if not row["feasible"]:
+        motion = row.get("motion", {})
+        failures = {reason for phase in [motion.get("dig", {}), *motion.get("rests", [])]
+                    for reason in phase.get("failure_reasons", [])}
+        if not row.get("actual_clearance", {}).get("clear", True):
+            failures.add("outline_clearance")
+        reasons.append("infeasible"+(": "+", ".join(sorted(failures)) if failures else ""))
+    if not row["valid_physics"]:
+        checks = row.get("soil_checks", {})
+        failures = set(checks.get("dig", {}).get("invalid_reasons", []))
+        for rest in checks.get("rests", []):
+            # removal.dig_step excludes this diagnostic for parked holds.
+            failures.update(set(rest.get("invalid_reasons", [])) - {"unaccounted_soil_momentum"})
+        reasons.append("invalid physics"+(": "+", ".join(sorted(failures)) if failures else ""))
+    return reasons
 
 
 def read_episode(folder, fine=False):
@@ -210,6 +267,7 @@ def read_episode(folder, fine=False):
             "fill_fraction_per_cycle": fills, "removed_mass_kg": mass, "estimated_pump_energy_j": energy,
             "energy_per_kg_j": energy/mass if mass else None,
             "infeasible_count": sum(not row["feasible"] for row in rows),
+            "failure_reasons": sorted({reason for row in rows for reason in failure_reasons(row)}),
             "feasible": feasible, "valid_physics": valid, "settled": settled}
 
 
@@ -222,19 +280,35 @@ def comparable(row, measurement):
             and (measurement == "stroke" or (row["complete"] and row["metric_complete"])))
 
 
-def report(output, report_path=None):
+def unqualified_reasons(row, measurement):
+    if row is None:
+        return [f"partial: missing {measurement} data"]
+    reasons = failure_reasons(row) if measurement == "stroke" else list(row["failure_reasons"])
+    if not row["settled"]:
+        reasons.append("unsettled")
+    if measurement == "episode":
+        if not row["complete"]:
+            reasons.append("partial: episode incomplete")
+        if not row["metric_complete"]:
+            reasons.append("partial: missing metric states")
+    return reasons
+
+
+def report(output, report_path=None, case_set="default"):
     output = Path(output)
+    cases = CASE_SETS[case_set]
+    nominal, repeat_name = list(cases)[:2]
     rows, surfaces = {}, {}
-    for name in [*CASES, "metric_10mm"]:
-        folder = output/(NOMINAL if name == "metric_10mm" else name)
+    for name in [*cases, "metric_10mm"]:
+        folder = output/(nominal if name == "metric_10mm" else name)
         stroke, fields = read_stroke(folder/"stroke", fine=name == "metric_10mm")
         rows[name] = {"case": name, "stroke": stroke, "episode": read_episode(folder/"episode", fine=name == "metric_10mm")}
         surfaces[name] = fields
     spread, spans = {}, {}
     unresolved = []
     for measurement in ("stroke", "episode"):
-        base = rows[NOMINAL][measurement]
-        repeat = rows[REPEAT][measurement]
+        base = rows[nominal][measurement]
+        repeat = rows[repeat_name][measurement]
         spread[measurement] = None
         if comparable(base, measurement) and comparable(repeat, measurement):
             a, b = fill_fraction(base, measurement), fill_fraction(repeat, measurement)
@@ -263,7 +337,7 @@ def report(output, report_path=None):
             if spans[measurement] > 2:
                 unresolved.append(f"{measurement} span {low[1]} to {high[1]}")
     # Compare each stroke's terrain change from its own settled start, as in numerics.py.
-    base_fields = surfaces[NOMINAL]
+    base_fields = surfaces[nominal]
     if base_fields is not None:
         for name, fields in surfaces.items():
             if fields is None or name == "metric_10mm":
@@ -272,9 +346,13 @@ def report(output, report_path=None):
             mask = base_fields["footprint_weights"] >= .5
             rows[name]["stroke"]["surface_difference_m"] = {
                 "signed_mean": float(change[mask].mean()), "mean_absolute": float(np.abs(change[mask]).mean())}
-    result = {"rows": list(rows.values()), "nominal_repeat_spread_pp": spread,
+    unqualified = [{"case": name, "measurement": measurement, "reasons": reasons}
+                   for name, row in rows.items() for measurement in ("stroke", "episode")
+                   if (reasons := unqualified_reasons(row[measurement], measurement))]
+    result = {"case_set": case_set, "nominal": nominal, "repeat": repeat_name,
+              "rows": list(rows.values()), "nominal_repeat_spread_pp": spread,
               "valid_setting_span_pp": spans,
-              "unresolved_comparisons": unresolved,
+              "unresolved_comparisons": unresolved, "unqualified_cases": unqualified,
               "complete": all(row["stroke"] is not None and row["episode"] is not None
                               and row["episode"]["complete"] and row["episode"]["metric_complete"] for row in rows.values())}
     path = Path(report_path) if report_path else output/"numerics.md"
@@ -299,6 +377,7 @@ def render_table(result):
     cpu = any(row[k] is not None and row[k]["simulation"]["device"] == "cpu"
               for row in result["rows"] for k in ("stroke", "episode"))
     lines = ["Second-design numerical sensitivity. Parentheses are signed changes from nominal.",
+             f"Case set: {result['case_set']}; nominal: {result['nominal']}; repeat: {result['repeat']}.",
              "CPU diagnostic data; GPU qualification remains open." if cpu else "",
              "Fill columns show percent / change in percentage points; FLAG means |change| > 2 points.",
              "Unqualified comparisons include partial, infeasible, invalid or unsettled runs. NA means unavailable.",
@@ -306,20 +385,24 @@ def render_table(result):
              "Surface columns compare lowering from each settled start in the nominal hole footprint.",
              "metric_10mm remeasures nominal saved particles only; its pass is the saved endpoint, not a rerun of stopping or stroke choices. Surface difference is NA for this grid change.",
              "Energy is a quasi-static estimate. Torque order is boom / stick / bucket. F/V/S = feasible / valid / settled.", "",
-             "| Case | Stroke kg (delta) | Stroke J (delta) | Peaks Nm | Cut mm | F/V/S | Stroke fill % / delta pp | Repeat pp | Surface signed / abs mm | Episode status | Cycles | Pass | Final fill % / delta pp | Repeat pp | Fill % per cycle | Episode kg (delta) | J/kg (delta) | Infeasible |",
-             "|"+" --- |"*18]
+             "Early curl shows the trip flag / cut fraction. A tripped stroke leaves the frozen cut early, so its cut error is not full-cut tracking error.", "",
+             "| Case | Stroke kg (delta) | Stroke J (delta) | Peaks Nm | Cut mm | Early curl / cut fraction | F/V/S | Stroke fill % / delta pp | Repeat pp | Surface signed / abs mm | Episode status | Cycles | Pass | Final fill % / delta pp | Repeat pp | Fill % per cycle | Episode kg (delta) | J/kg (delta) | Infeasible |",
+             "|"+" --- |"*19]
     for row in result["rows"]:
         stroke, episode = row["stroke"], row["episode"]
         values = [row["case"]]
         if stroke:
             surface = stroke.get("surface_difference_m", {})
+            dig = stroke.get("motion", {}).get("dig", {})
+            early_curl = str(dig["early_curl"]) if "early_curl" in dig else "NA"
             values += [changed(stroke, "removed_mass_kg"), changed(stroke, "estimated_pump_energy_j"),
                        " / ".join(number(t) for t in stroke["peak_torques_nm"]), number(stroke["cut_deadline_error_m"], 1000),
+                       early_curl+" / "+number(dig.get("early_curl_cut_fraction")),
                        "/".join(str(stroke[k]) for k in ("feasible", "valid_physics", "settled")), fill(stroke, "stroke"),
                        number(result["nominal_repeat_spread_pp"]["stroke"]),
                        " / ".join(number(surface.get(k), 1000) for k in ("signed_mean", "mean_absolute"))]
         else:
-            values += ["NA"]*8
+            values += ["NA"]*9
         if episode:
             status = episode["stop_reason"] if episode["complete"] else "partial"
             if not episode["metric_complete"]:
@@ -335,34 +418,45 @@ def render_table(result):
                    if result["unresolved_comparisons"] else "No qualified difference above 2 percentage points is present in the available data."),
               "All cases available." if result["complete"] else "Partial study; missing or incomplete cases remain.",
               "Valid-setting fill spans (pp): stroke "+number(result["valid_setting_span_pp"]["stroke"])
-              +", episode "+number(result["valid_setting_span_pp"]["episode"])+".",
-              "This report makes no freeze decision.", ""]
+              +", episode "+number(result["valid_setting_span_pp"]["episode"])+"."]
+    if result["unqualified_cases"]:
+        lines.append("Unqualified cases: "+"; ".join(
+            f"{row['case']}/{row['measurement']} ({', '.join(row['reasons'])})"
+            for row in result["unqualified_cases"])+".")
+    lines += ["This report makes no freeze decision.", ""]
     return "\n".join(lines)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--case", choices=CASES)
-    parser.add_argument("--case-index", type=int, choices=range(len(CASES)))
+    parser.add_argument("--case-set", choices=CASE_SETS, default="default")
+    parser.add_argument("--case")
+    parser.add_argument("--case-index", type=int)
     parser.add_argument("--list-cases", action="store_true")
     parser.add_argument("--measurement", choices=("stroke", "episode"))
     parser.add_argument("--override", type=json.loads)
     parser.add_argument("--report-only", action="store_true")
     parser.add_argument("--report-path", type=Path)
     args = parser.parse_args()
+    cases = CASE_SETS[args.case_set]
+    if args.case is not None and args.case not in cases:
+        parser.error(f"--case must be in {args.case_set}: {', '.join(cases)}")
+    if args.case_index is not None and args.case_index not in range(len(cases)):
+        parser.error(f"--case-index must be between 0 and {len(cases)-1} for {args.case_set}")
     if args.list_cases:
-        print(json.dumps(case_plan(), indent=2))
+        print(json.dumps(case_plan(args.case_set), indent=2))
         return
     assert args.output is not None, "--output is required"
-    name = list(CASES)[args.case_index] if args.case_index is not None else args.case
+    name = list(cases)[args.case_index] if args.case_index is not None else args.case
     if args.report_only:
-        result = report(args.output, args.report_path)
-        print(json.dumps({key: result[key] for key in ("complete", "nominal_repeat_spread_pp", "unresolved_comparisons")}, indent=2))
+        result = report(args.output, args.report_path, args.case_set)
+        print(json.dumps({key: result[key] for key in (
+            "complete", "nominal_repeat_spread_pp", "unresolved_comparisons", "unqualified_cases")}, indent=2))
     elif args.measurement:
         assert name is not None
         config = load_config(FROZEN_CONFIG if args.measurement == "stroke" else CONFIG,
-                             merge(case_overrides(name), args.override or {}))
+                             merge(case_overrides(name, args.case_set), args.override or {}))
         if args.measurement == "stroke":
             result = run_frozen(config, args.output)
         else:
@@ -370,7 +464,7 @@ def main():
             result = run_episode(config, args.output)
         raise SystemExit(0 if result["feasible"] and result["valid_physics"] else 1)
     else:
-        run_cases(args.output, [name] if name else None, args.override)
+        run_cases(args.output, [name] if name else None, args.override, args.case_set)
 
 
 if __name__ == "__main__":

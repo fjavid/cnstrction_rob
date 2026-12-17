@@ -1913,3 +1913,51 @@ compare lowering from each settled start within the nominal hole footprint.
 The `metric_10mm` row remeasures nominal particles without simulation; its pass
 is the saved endpoint, not a new choice or stopping history. Its surface
 difference is unavailable across grids. This report makes no freeze decision.
+
+For the 30 mm check before the freeze, select the six-case `grid30` set and
+override Slurm's default ten-task range. The original ten-case set remains
+`default`, including when re-reporting job 12614390.
+
+```bash
+sbatch --array=0-5 --time=02:20:00 --export=ALL,EARTH_HOLE_CASE_SET=grid30 scripts/narval/numerics_v2.sbatch
+PYTHONPATH=src python -m newton_demo.earth_hole.numerics_v2 --case-set grid30 --list-cases
+PYTHONPATH=src python -m newton_demo.earth_hole.numerics_v2 --case-set grid30 --report-only \
+  --output results/earth_hole_v2/numerics_<array_job_id>
+```
+
+The script requires exactly indices 0 through 5 for `grid30`, or 0 through 9
+for `default`, and keeps the same scratch symlink checks. Each task still runs
+one independent frozen stroke and a shallow episode with a 20-cycle cap,
+stopping on pass. All six cases use 27 particles per cell and 50 iterations.
+The rigid step remains 1.25 ms, including for `grid30_dt_2p5ms`, matching the
+original `dt_2p5ms` override. No existing config or freeze setting changes.
+
+| Index | Case | Grid mm | Coupling ms | Cells | Limit min | GPU h at 8 cycles | GPU h at 20 cycles |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | grid30_nominal | 30 | 5 | 131072 | 80 | 0.402 | 0.945 |
+| 1 | grid30_repeat | 30 | 5 | 131072 | 80 | 0.402 | 0.945 |
+| 2 | grid30_seed_1 | 30 | 5 | 131072 | 80 | 0.402 | 0.945 |
+| 3 | grid30_seed_2 | 30 | 5 | 131072 | 80 | 0.402 | 0.945 |
+| 4 | grid30_dt_2p5ms | 30 | 2.5 | 131072 | 115 | 0.606 | 1.409 |
+| 5 | grid_25mm | 25 | 5 | 131072 | 135 | 0.696 | 1.633 |
+
+Timing comes from job 12614390's per-case `timings.json`: the 30 mm stroke
+took 146.952 s and its eight-cycle episode took 1302.038 s. The half-step
+estimate scales these by the measured `dt_2p5ms` to `nominal_40mm` ratios:
+1.719 for the stroke and 1.481 for episode seconds per cycle (14 versus 13
+cycles). The 25 mm estimate scales by its particle-count ratio,
+2,211,840 / 1,280,000 = 1.728. Its bed formula needs 110,976 cells and rounds
+up to 131,072. These are estimates, not measured 30 mm half-step or 25 mm
+timings. Each cap rounds `(stroke_s + 20 * cycle_s) * 1.30 + 300` seconds up
+to five minutes. Total expected work is **2.91 GPU hours at eight cycles**,
+or **6.82 GPU hours at twenty cycles**, including six frozen strokes.
+The per-case caps sum to 9.50 hours; each array task requests 2 h 20 min.
+
+The new report compares against `grid30_nominal` and uses `grid30_repeat`
+for spread; `metric_10mm` remeasures the 30 mm nominal particles. Both sets
+show early curl and its cut fraction beside stroke cut error, since a
+tripped stroke exits the frozen cut early. Closing lines name every
+unqualified case and its reason, including missing or partial measurements.
+Job 12614390's `ppc_64` is explicitly listed for `bucket_wall_passage` in
+both stroke and episode. Reports can still be redirected with `--report-path`
+without writing to the case folders.

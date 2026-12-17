@@ -5457,3 +5457,21 @@ Run to run: the frozen stroke is bit for bit identical on the GPU, graphs on
 or off. After cycle 1 the saved particles of the two nominal episodes differ
 by at most 9e-8 m; that is enough to flip the heuristic's choice of stroke 2,
 and the episodes then differ by one cycle and 0.29 points of final fill.
+
+### 30 mm nominal-grid check harness, 2026-12-17
+
+Added `numerics_v2 --case-set grid30`: nominal, repeat, seeds 1 and 2,
+half coupling step, and 25 mm grid, all at 27 particles per cell. The default
+ten cases remain unchanged. All six new cases allocate 131,072 cells; measured
+job 12614390 timings give caps of 80, 115 and 135 minutes. Expected total is
+2.91 GPU hours at eight cycles or 6.82 at the 20-cycle cap, including frozen
+strokes. The 25 mm estimate scales by the 1.728 particle-count ratio.
+
+Both report sets now show early curl and cut fraction, and name unqualified
+cases with reasons. Re-rendering job 12614390 into `codex/b6_grid30` scratch
+retains the reported values and flags and explicitly lists `ppc_64` stroke
+and episode as invalid for `bucket_wall_passage`. Both numerics tests and all
+70 heuristic tests pass (3.85 s and 1329.42 s respectively). The two index
+mappings, `bash -n` and `git diff --check` pass. The runbook
+includes the six-task submit command. GPU execution, timings and convergence
+remain unverified. No freeze, config edit, results write or remote work.

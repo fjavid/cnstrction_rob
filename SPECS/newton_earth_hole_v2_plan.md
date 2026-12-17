@@ -128,6 +128,16 @@ replanning every cycle.
     early tells the gate it was too heavy.
   - The shallow hole's cycle budget rises from 16 to 20.
   - Time is still reported and not charged: no idle power cost.
+- User decision, 2026-12-17, after the numerical sensitivity job (Narval
+  12614390). Every valid setting passed the 2 % rule on the shallow hole
+  (final fill 0.98 to 1.83 %). The grid changed the cost: 8 or 9 cycles at
+  408 to 430 J per kg on a 30 mm grid, 11 to 14 cycles at 536 to 616 J per kg
+  on the 40 mm grid. A 30 mm grid costs 1.3x per cycle.
+  - The study's nominal grid becomes 30 mm with 27 particles per cell
+    (10 mm particles), the other settings unchanged.
+  - Before the freeze, a short GPU check at 30 mm: a repeat, seeds 1 and 2, a
+    2.5 ms coupling step and a 25 mm grid, to show 30 mm is close to
+    converged.
 - No disposal rule and no dumping (user decisions, 2026-12-13). Dumping is
   treated as a separate problem and is not simulated. A cycle is approach, dig,
   lift. The soil in the lifted bucket is taken out of the simulation (R9).
