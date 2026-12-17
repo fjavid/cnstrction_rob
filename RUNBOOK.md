@@ -1863,3 +1863,53 @@ git diff --check
 The coarse fixture bypasses only the CUDA assertion in memory. Building the
 escape curls takes 2.7 to 7.9 s per stroke on CPU against about 0.5 s for the
 earlier arc, which adds 5 to 13 minutes of host time to a 100-cycle deep run.
+
+### Second-design numerical sensitivity, frozen stroke and shallow episode
+
+Submit once from the Narval repository, using its existing environment:
+
+```bash
+sbatch scripts/narval/numerics_v2.sbatch
+# Print all ten indices, settings, cell capacities and runtime caps:
+PYTHONPATH=src python -m newton_demo.earth_hole.numerics_v2 --list-cases
+# Report even when some tasks timed out or failed:
+PYTHONPATH=src python -m newton_demo.earth_hole.numerics_v2 --report-only \
+  --output results/earth_hole_v2/numerics_<array_job_id>
+```
+
+Each A100 array task runs one frozen stroke and an independent shallow episode
+in fresh processes, with removal, flow mode, early curl at 1,200 Nm, and a
+20-cycle budget stopping on pass. The frozen config includes the first action
+and reference from shallow job 12572202; historical results are not needed.
+The ten cases are nominal, identical nominal repeat, half coupling step,
+100 iterations, 30 mm grid, 64 particles per cell, seeds 1 and 2, graphs off,
+and the first study's refined setting (including its 0.625 ms rigid step).
+No tests, particle recordings or videos run in this job. Final particles are saved.
+
+The script creates `$SCRATCH/earth_hole_v2/numerics_<array_job_id>` and links it
+at `results/earth_hole_v2/numerics_<array_job_id>`, keeping large outputs off the
+home quota. It refuses a results path pointing elsewhere. Use a new array
+folder for reruns. Cell capacity rounds
+`prod(ceil([1.6, 1.6, 0.5] / grid_spacing) + 4)` up to a power of two:
+two support cells on each face, 32,912 cells at 40 mm or 70,644 at 30 mm,
+giving 65,536 or 131,072. Runtime sparse-grid checks still detect overflow.
+
+Timing uses deep job 12588938's 7,001 s / 57 cycles and first-study numerics
+`summary.json` cost ratios (refined 3.338x; graphs off 3.138x). Shallow job
+12572202's `episode.log` records 14 cycles but no elapsed time. Each runtime
+cap rounds `21 * (7001/57) * ratio * 1.30 + 300` seconds up to five minutes.
+Estimated total is **11.75 GPU hours** at twenty cycles, or **8.39 hours** at
+fourteen. These are cross-study estimates. Per-case caps total 16.75 hours.
+Slurm arrays have one common allocation limit, so every task requests 3 h
+20 min; Linux `timeout` enforces the individual 65 to 195 minute caps.
+
+The report writes one table, `numerics.md`, plus its data in `numerics.json`.
+Use `--report-path output/numerics.md` to write elsewhere while reading case
+folders only. Missing values remain `NA`. Fill changes above two percentage
+points are flagged beside the repeated nominal's absolute spread. Conclusions
+require feasible, valid, settled strokes or complete episodes; valid-setting
+spans also catch differences on opposite sides of nominal. Surface differences
+compare lowering from each settled start within the nominal hole footprint.
+The `metric_10mm` row remeasures nominal particles without simulation; its pass
+is the saved endpoint, not a new choice or stopping history. Its surface
+difference is unavailable across grids. This report makes no freeze decision.

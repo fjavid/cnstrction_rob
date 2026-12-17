@@ -5393,3 +5393,30 @@ the bucket path over the episode was 0.143 m (0.147 m in job 12572203). The
 final cone extent is x -0.50 to 0.62 m, y -0.60 to 0.60 m. The branch body
 intrusion against saved ground was checked when the branches were built
 (at most 3.3 mm planned); it was not recomputed from the GPU soil.
+
+
+### Second-design numerical sensitivity harness, 2026-12-17
+
+Implemented Batch 6 step 1 only in `numerics_v2.py`: ten cases including a
+nominal repeat, each with the frozen first stroke from shallow job 12572202
+and an independent shallow episode of at most 20 cycles. Reporting handles
+partial cases, flags fill changes over two points, shows qualified repeat
+spread and remeasures nominal particles on a 10 mm metric grid. Bed geometry
+gives capacities of 65,536 cells at 40 mm and 131,072 at 30 mm. The Narval array
+writes to scratch, with no tests or video. Estimated total is 11.75 GPU hours;
+per-case runtime caps total 16.75 hours. No freeze was performed.
+
+Coarse CPU strokes (40 mm particles, ten iterations) are feasible, valid and
+settled. Nominal removes 2.986667 kg at 2,343.101 J and 36.7764% fill; seed 1
+removes 5.546667 kg at 2,399.380 J and 48.3597% fill. The finer metric reads
+nominal at 35.2829%. All 86 nominal arrays match the pre-change stroke byte
+for byte; physical metrics match excluding build timing. These are CPU
+diagnostics, not GPU qualification.
+
+The new test passes in 2.54 s; heuristic and early-curl regressions pass
+70 and 23 tests. Every override, all ten array indices, `bash -n` and
+`git diff --check` pass. Existing source/config files and earlier doc entries
+are unchanged. Evidence and the reviewer prompt are in `codex/b6_sens`.
+No remote machine was contacted, no package installed, and results remain
+read-only. GPU execution, graph behavior, repeat spread and the numerical
+pass-rule conclusion remain open.
