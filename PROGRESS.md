@@ -5173,3 +5173,144 @@ GPU smoke config (`configs/earth_hole_v2/early_curl_smoke.json`, trip at
 600 Nm, three cycles) checks the trip, jump and recapture under graph replay.
 `scripts/narval/heuristic_shallow.sbatch` takes `EARTH_HOLE_CONFIG` and
 `EARTH_HOLE_RUN_NAME` overrides for it.
+
+
+### Early curl escape repair, 2026-12-17
+
+`dig.early_curl_branches` closes while lifting the lip at the exit radius,
+then retracts to park after the lip reaches its selected lift height. For
+each exit it searches closing fractions in 5% steps across three heights:
+the cut entry height, 0.12 m higher and 0.24 m higher. It keeps the greatest
+passing closing fraction, breaking ties with the lowest lift. Extra lift
+lets the bucket close sooner in time; lower lifts preserve exits near full
+reach. Retraction starts only after the lip is above the stroke top.
+It checks the underside and back against the rasterized cut so far and
+protects their exit heights, allowing for outward movement up a 50 degree
+bank, the steepest template entry. During retraction the fixed-pitch escape
+bounds this height constraint so elevated back-wall points can descend to
+park. This conservative constraint matters because banks behind the bucket
+can rise above the stroke top. Every accepted path passes unchanged
+`motion.build` gates. A zero fraction retains the safe fixed-pitch escape.
+This searches one path family; it is not a global trajectory optimum.
+
+All 65 recorded strokes and all 4,029 exits were measured using each saved
+`ground_profile_m`, with the nominal cut prefix and every controller sample.
+Coverage minimum / median / maximum is 100 / 100 / 100%. No stroke exceeds
+the 5 mm body limit: worst complete-path intrusion is 3.299948 mm, equal to
+the nominal-cut maximum; worst branch-only intrusion is 3.166611 mm. Median
+per-stroke maximum is 0 mm. Lip overrun past the inner end and inward travel
+below the stroke top are zero within roundoff. Maximum inward travel below
+saved local ground is 0.764825 mm, entirely above the stroke top where local
+ground is higher. These are planned-geometry measurements, not loaded
+execution of every exit.
+
+The lift adds closing at 2,941 exits. Interpolating pitch between controller samples at the first
+stroke-top crossing, its minimum / median / maximum is
+-0.831664 / -0.425338 / +0.348567 rad. Only
+637 of 4,029 exits (15.81%) are
+level or closed upward then. The 839 exits already above top are measured
+at their starting pose; among 3,190 exits that cross from below,
+637 are
+level. The level-at-top aim remains unmet for most exits. Per-exit pitch,
+level flag and closing fraction are retained in the validation ledger.
+Short lifts and constrained early exits can retain zero added closing.
+
+28 strokes use 3 s branches and
+37 use 4 s branches.
+Rate/acceleration failures retry the entire stroke at 4/3 duration, rounded
+to controller steps; geometry failures try less closing. Every exit in one
+stroke has the same duration, exposed as `early_curl_duration_s`, with the
+existing 2x execution deadline. Nominal references and controllers are
+unchanged. `early_curl_peak_stick_before_trip_nm` includes the observation
+that triggers the trip, through sample `trip_step - 1`, and excludes the
+first branch command. The full-cycle stick peak still includes its 1500 Nm
+switch transient; the pre-trip field is null when there is no trip.
+
+The 19,200-particle CPU diagnostics use 40 mm spacing and ten MPM iterations.
+Both tripped cycles are feasible and physically valid. The natural 260 Nm
+early trip at 3.99625 s and 49.0507% of the cut removes
+0.533333 kg, compared with 0 kg for the fixed-pitch lift. Peak tracking
+error is 7.031 mm and pre-trip stick peak is
+323.018 Nm. The controlled late trip at
+5.20000 s and 98.1066% of the cut removes
+5.333333 kg, compared with 5.013333 kg fixed-pitch. Its tracking peak
+is 4.843 mm and pre-trip stick peak is
+323.018 Nm. The late harness delays eligibility
+to 90% of nominal cut time, then applies the real 80 Nm threshold. It is
+not a naturally late overload. Both executed branches last 3 s. The 1200 Nm
+nominal cycle does not trip, removes 5.440000 kg, and has
+2.035 mm maximum tracking error.
+
+`cylinder_episode.stop_reason` now receives the cycle's early-curl flag and
+skips `no_soil_removed` for a trip. Physics, settling, hole-pass and budget
+stops remain active. The real 260 Nm fixture completes two feasible, valid
+cycles. Its load limit falls to 0.491845 L m; cycle 2's selected load is
+0.486256 L m versus 0.699667 L m initially, and it removes 3.733333 kg.
+A separate zero-mass
+fixture uses the real chooser and ledger with stubbed physics/removal:
+cycle 1 removes 0 kg, continues, and reduces the limit from 0.700 to
+0.459743 L m. The next selected stroke's load falls from 0.654 to 0.327 L m,
+with its lip 25 mm shallower. Both zero-mass cycles count toward the budget.
+
+`simulate.plot_cycle` fixes the production rest-after crash. At yaw zero
+an empty bucket can have a plan-view world-y span near 1e-24 m. Equal aspect
+collapses that axes transform, and `tight_layout` fails while inverting it.
+Before layout, any axis span below 1 mm is widened to its centre plus or
+minus 1 mm. The saved empty yaw-zero rest renders without a monkeypatch,
+and the regression test exercises that span directly. Plot pixels change
+where padding is applied; physical export arrays are unchanged.
+
+The smoke config keeps 550 Nm. Rechecking recorded smoke 12572201 cycle 1
+against the final branch set gives 106 samples above threshold and a
+predicted trip at 3.91125 s, exit 3107, 43.8271% of cut length, and an
+8.8103 mm backward jump. This is an offline trace check, not a new GPU run.
+
+Exact comparisons to the preceding repair match 650 nominal reference
+arrays, 64 first-study cases, 9 PD air arrays, 26 no-key flow arrays,
+27 post-removal arrays and 121 non-timing non-trip export/state arrays.
+Physical metrics match; non-trip ledger comparisons exclude only branch
+build timing, count, rejections and duration. All 31 unique cases in the
+two v2 execution/early-curl test files pass across partitioned CPU runs.
+`git diff --check` passes. No nominal reference, PD control, first-study
+source or motion/config limit changed.
+
+GPU graph replay, full-resolution curls, naturally late overloads, loaded
+clearance at every exit and full 20/100-cycle episodes remain unverified.
+Results are read-only; nothing is staged, committed or pushed.
+
+### GPU runs at commit aebf4c7 (1,200 Nm gate, early curl, shallow budget 20), 2026-12-16
+
+Narval jobs 12572201 (smoke), 12572202 (shallow) and 12572203 (deep), all exit
+0, tests skipped (76 passed on the Mac at this commit). Copies verified: 50,
+390 and 932 files. These runs used the original escape arc of `aebf4c7`, not
+the repaired escape described above.
+
+Smoke (trip lowered to 600 Nm, 3 cycles): all feasible and valid, but no trip.
+In cycle 1 the filtered stick torque passed 600 Nm only from 3.922 to 3.993 s,
+where every exit had failed to build (31 of 55 exits rejected, mostly
+"Unreachable or near-singular tool path"). This led to the escape repair above.
+
+Shallow hole: passed after 14 cycles at 1.36 % fill, every cycle feasible and
+valid, 58.4 kg removed at 589 J per kg (724 J per kg in the 711 Nm flow run,
+638 in the PD run). The gate limit rose to its 1.40 cap; the largest stick
+peak was 801 Nm and the largest cut error 3.1 mm. No early curl.
+
+Deep hole: passed after 66 cycles at 1.77 % fill, every cycle feasible and
+valid, 259.4 kg removed at 683 J per kg. Smallest soil depth under the bucket
+path 0.148 m. This is the first passing deep episode. The early curl fired
+naturally four times, all on GPU graph replay:
+
+| Cycle | Filtered stick at trip Nm | Cut done | Jump mm | Removed kg | Max tracking mm |
+|---|---:|---:|---:|---:|---:|
+| 7 | 1,200.3 | 83 % | 5.1 | 2.98 | 6.4 |
+| 11 | 1,201.3 | 94 % | 3.3 | 6.31 | 6.0 |
+| 16 | 1,200.5 | 97 % | 0.5 | 4.30 | 5.5 |
+| 25 | 1,202.5 | 95 % | 5.8 | 5.24 | 5.7 |
+
+The ledger's full-cycle stick peak on those cycles (1,267 to 1,323 Nm) includes
+the one-sample spike at the switch. The final review compared the repaired
+escape with this arc on the 2,500 exits where the arc builds: both stay within
+2.96 mm of body intrusion, the arc moves the lip inward up to 5.6 mm below the
+stroke top, and at the stroke top the arc is curled further (median 0.46 rad
+against 0.16 rad for exits at 90 to 100 % of the cut). Coarse CPU soil kept on
+a late trip shows no real difference (5.12 kg arc, 5.33 kg repaired).

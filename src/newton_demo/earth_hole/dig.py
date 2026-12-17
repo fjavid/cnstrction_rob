@@ -163,53 +163,114 @@ EARLY_CURL_EXIT_SPACING_M = .010
 
 
 def early_curl_branches(reference, config):
-    """Build checked escape curls from sampled cut poses, at most 10 mm apart.
+    """Close during a vertical escape, then retract to park above the stroke top.
 
-    Keep the nominal reference intact. Branches use its sampled cut as the heel's
-    preceding track, then the template's rising arc, lift and blend to park.
-    A rejected branch leaves a gap; device lookup falls back to an earlier exit.
+    At each exit, search 5% closing steps with 0, 0.12 or 0.24 m of extra
+    lift above the entry height. Keep the greatest passing closing fraction;
+    ties use the lowest lift. More lift lets the bucket close sooner in time.
+    Check the underside/back against the cut-so-far before calling motion.build.
+    Keeping the first four cubic controls at the exit radius prevents the lip
+    from passing the cut's inner end below ground. The nominal path is untouched.
     """
     from . import motion
     from .machine import world_point
     start = time.perf_counter()
     if reference["phase_names"] != ["approach", "cut", "curl"]:
-        return {"branches": [], "rejected": [], "build_seconds": 0.}
+        return {"branches": [], "rejected": [], "curl_duration_s": None, "build_seconds": 0.}
     first, last, finish = reference["deadline_steps"]
     cut = reference["pose"][first:last+1]
     distance = np.r_[0., np.cumsum(np.linalg.norm(np.diff(world_point(cut, config), axis=0), axis=1))]
-    # Round each distance backwards to a controller sample. Subtract the largest
-    # sample interval so even that rounding leaves no candidate gap above 10 mm.
     spacing = EARLY_CURL_EXIT_SPACING_M-np.diff(distance).max()
     assert spacing > 0., "Cut samples are more than 10 mm apart"
     exits = np.unique(np.r_[0, np.searchsorted(distance, np.arange(spacing, distance[-1], spacing), side="right")-1])
-    arm, park = config["excavator"], np.asarray(config["motion"]["park_pose"])
-    reach = arm["bucket_size_m"][0]+arm["wall_thickness_m"]
-    curl_start = np.flatnonzero(reference["phase"] == 1)[-1]
-    duration = (finish-curl_start)*config["simulation"]["control_dt_s"]
-    branches, rejected = [], []
+    carry = np.asarray(config["motion"]["park_pose"]).copy()
+    carry[3] = cut[0, 3]
+    length, _, height = config["excavator"]["bucket_size_m"]
+    thick, grid = config["excavator"]["wall_thickness_m"], .002
+    body = np.concatenate([np.stack([np.linspace(.02, length+thick, 14), np.full(14, -thick)], 1),
+                           np.stack([np.full(10, length+thick), np.linspace(-thick, height, 10)], 1)])
+    # Rasterize the leading edge exactly as plate_intrusion does, including
+    # samples between control frames. The grid origin depends on each escape.
+    edge = rotate(np.array([-thick/2, -thick]), cut[:, 2])+cut[:, :2]
+    counts = np.maximum(2, (np.abs(np.diff(edge[:, 0]))/grid).astype(int)+2)
+    ends = np.r_[1, 1+np.cumsum(counts)]
+    segments = np.repeat(np.arange(len(counts)), counts)
+    weights = (np.arange(counts.sum())-np.repeat(ends[:-1]-1, counts))/(counts[segments]-1)
+    trace = np.concatenate([edge[:1], edge[segments]+weights[:, None]*np.diff(edge, axis=0)[segments]])
+    candidates = []
     for local in exits:
-        step = int(first+local)
-        pose = reference["pose"][step]
-        angle = np.linspace(0., PIVOT_RAD, 40)[1:]
-        arc = pose[:2]+reach*np.stack([1-np.cos(angle), np.sin(angle)], axis=1)
-        # A synthetic backward tangent also handles an exit at the first sample.
-        back = cut[0, :2]+reach*np.array([np.cos(cut[0, 2]+CLEARANCE_RAD), -np.sin(cut[0, 2]+CLEARANCE_RAD)])
-        track = np.vstack([back, cut[:local+1, :2], arc])
-        pitches = heel_pitch(track, reach, start=len(track)-len(arc))
-        dense = np.vstack([pose[:3], np.column_stack([arc, pitches])])
-        up = dense[-1]+np.linspace(0, 1, 15)[1:, None]*[0., LIFT_M, 0.]
-        blend = np.linspace(0, 1, 30)[1:, None]
-        out = up[-1]+(3*blend**2-2*blend**3)*(park[:3]-up[-1])
-        points = np.column_stack([fit_points(np.concatenate([dense, up, out]), 7), np.full(7, pose[3])])
-        try:
-            branch = motion.build([{"name": "curl", "duration_s": duration, "points": points}], config,
-                                  seed=reference["q"][step])
-        except AssertionError as error:
-            rejected.append({"exit_step": step, "reason": str(error)})
-            continue
-        branches.append({"exit_step": step, "cut_fraction": float(distance[local]/distance[-1]),
-                         "reference": branch})
-    return {"branches": branches, "rejected": rejected, "build_seconds": time.perf_counter()-start}
+        pose = cut[local]
+        lift = pose.copy()
+        r0 = min(pose[0], carry[0])-.6
+        centres = r0+grid*np.arange(int((max(cut[0, 0], carry[0])-r0+.6)/grid)+1)
+        ground = np.full(len(centres), cut[0, 1]-START_ABOVE_M)
+        prefix = trace[:ends[local]]
+        np.minimum.at(ground, np.rint((prefix[:, 0]-r0)/grid).astype(int), prefix[:, 1])
+        # The lower lifts preserve exits near full reach. All three heights
+        # stay at least at the entry clearance before retraction can start.
+        for extra_lift in (0., LIFT_M, 2*LIFT_M):
+            lift[1] = max(cut[0, 1], pose[1])+extra_lift
+            points = np.array([pose, lift, lift, lift, lift+(carry-lift)/3,
+                               lift+2*(carry-lift)/3, carry])
+            candidates.append((int(first+local), float(distance[local]/distance[-1]), points, centres, ground))
+    # One common duration per world is required by the device clock. Retry rate
+    # failures at 4/3 duration; geometry failures instead try less closing.
+    nominal_steps = finish-np.flatnonzero(reference["phase"] == 1)[-1]
+    rate_errors = ("speed violation", "acceleration violation", "pitch rate violation")
+    for steps in (nominal_steps, int(np.ceil(4*nominal_steps/3))):
+        duration = steps*config["simulation"]["control_dt_s"]
+        t = np.linspace(0., 1., steps+1)
+        basis = BSpline.design_matrix(t**3*(10-15*t+6*t*t),
+                                      np.r_[np.zeros(4), [.25, .5, .75], np.ones(4)], 3)
+        pitch_weights = np.array([0., 1., 1., 1., 2/3, 1/3, 0.])
+        blend = basis@pitch_weights
+        branches, rejected, rate_limited = [], [], False
+        for step, fraction, points, centres, ground in candidates:
+            poses = basis@points
+            exit_body = rotate(body, points[0, 2])+points[0, :2]
+            lifted_body = rotate(body[None], poses[:, 2, None])+poses[:, None, :2]
+            closing = carry[2]-points[0, 2]
+            reason = "Escape body intrusion"
+            for closing_fraction in np.linspace(1., 0., 21):
+                poses[:, 2] = basis@points[:, 2]+closing_fraction*closing*blend
+                body_points = rotate(body[None], poses[:, 2, None])+poses[:, None, :2]
+                # Protect banks behind the bucket as its back moves outward.
+                # Use the steepest template entry (50 degrees) for that rise.
+                # Once retracting, the fixed-pitch lift bounds the guard
+                # so high back-wall points can descend to the carry pose.
+                safe_height = np.minimum(lifted_body[..., 1], exit_body[:, 1]+
+                    np.tan(np.radians(50.))*np.maximum(body_points[..., 0]-exit_body[:, 0], 0.))
+                if np.min(body_points[..., 1]-safe_height) < -1e-12:
+                    continue
+                intrusion = np.max(np.interp(body_points[..., 0], centres, ground)-body_points[..., 1])
+                if intrusion > PLATE_INTRUSION_LIMIT_M-1e-5:
+                    continue
+                controls = points.copy()
+                controls[:, 2] += closing_fraction*closing*pitch_weights
+                try:
+                    branch = motion.build([{"name": "curl", "duration_s": duration, "points": controls}], config,
+                                          seed=reference["q"][step])
+                except AssertionError as error:
+                    reason = str(error)
+                    rate_limited |= any(kind in reason for kind in rate_errors)
+                    continue
+                branches.append({"exit_step": step, "cut_fraction": fraction, "reference": branch,
+                                 "closing_fraction": float(closing_fraction), "lift_pitch_rad": float(controls[1, 2]),
+                                 "lift_height_m": float(controls[1, 1])})
+                break
+            else:
+                rejected.append({"exit_step": step, "reason": reason})
+        best = {}
+        for branch in branches:
+            step = branch["exit_step"]
+            if step not in best or branch["closing_fraction"] > best[step]["closing_fraction"]:
+                best[step] = branch
+        branches = list(best.values())
+        rejected = list({row["exit_step"]: row for row in rejected if row["exit_step"] not in best}.values())
+        if not rate_limited:
+            break
+    return {"branches": branches, "rejected": rejected, "curl_duration_s": duration,
+            "build_seconds": time.perf_counter()-start}
 
 
 def branched_reference(reference, branch):

@@ -256,7 +256,11 @@ and valid, at nominal phase times. Full episodes in flow mode (jobs 12474212 and
 every cycle feasible and valid. Shallow used all 16 cycles and ended at 2.04 %, just short of
 2 %. Deep stopped at cycle 42 with 8.64 % fill because the load gate, still tuned to the PD lag
 (711 Nm target), rejected every candidate. Under flow mode the cut error is 0.0036 mm per Nm.
-Waiting on a user decision about the load gate and the shallow cycle budget.
+The user raised the gate target to 1,200 Nm, added the early curl and set the shallow budget
+to 20 (`aebf4c7`). GPU reruns: shallow passed (job 12572202, 14 cycles, 1.36 %, 589 J per kg),
+deep passed (job 12572203, 66 cycles, 1.77 %, 683 J per kg), every cycle feasible and valid, four
+natural early curls in the deep run. The escape curl was then repaired so it builds along the whole
+cut (review rounds 10 to 13).
 
 Scope: the terrain-reading heuristic adapted to the cylinder-fit rule and the deeper cut range, run
 as full episodes.
@@ -578,6 +582,13 @@ the first study.
   blockers. A two-world CPU check tripped both worlds at different times and stayed independent
   across two cycles. Applied suggestions: recapture inside `wp.ScopedDevice`, stale doc lines,
   a GPU smoke config with the trip at 600 Nm. Not verified on the Mac: GPU graph recapture.
+- Batch 5, rounds 10 to 13, 2026-12-17 (escape curl repair after the GPU smoke run found no
+  buildable exits in the first half of the cut): round 10 blocked a pin rotation that drove the lip
+  past the cut's inner end; round 11 blocked a rotation about the lip that swung the heel up to
+  110 mm into the floor; round 12 blocked a fixed-pitch lift that lost its soil, stopped the
+  episode on a 0 kg trip and crashed the yaw-0 rest plot; round 13 no blockers (vertical lift with
+  the most closing that keeps the body and lip out of the soil, coverage 100 %). Its recommendation,
+  not yet done: use the original arc where it builds and the new lift only for early exits.
 
 ## Final acceptance criteria
 

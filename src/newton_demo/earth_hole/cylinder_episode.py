@@ -213,14 +213,14 @@ def choose_stroke(fields, hole, config, yaw=0., load_limit=INITIAL_LOAD_LIMIT_L_
     return None, rejected, "no_feasible_stroke" if useful else "no_removable_soil"
 
 
-def stop_reason(hole, settled, cycles, budget, *, valid=True, removed_kg=None):
+def stop_reason(hole, settled, cycles, budget, *, valid=True, removed_kg=None, early_curl=False):
     if not valid:
         return "cycle_failed"
     if not settled:
         return "soil_not_settled"
     if hole["passed"]:
         return "hole_passes"
-    if removed_kg is not None and removed_kg <= 0:
+    if removed_kg is not None and removed_kg <= 0 and not early_curl:
         return "no_soil_removed"
     return "cycle_budget" if cycles >= budget else None
 
@@ -369,7 +369,8 @@ def run_episode(config, output):
         if not feasible:
             infeasible_cycles.append(index+1)
         reason = stop_reason(hole, checks[0]["settled"], index+1, budget,
-                             valid=checks[0]["valid_physics"], removed_kg=float(kg[0]))
+                             valid=checks[0]["valid_physics"], removed_kg=float(kg[0]),
+                             early_curl=metrics[0]["dig"].get("early_curl", False))
         row = {"cycle": index+1, "world": 0, **chosen, "rejected_candidates": rejected,
                "hole": hole, "cylinder_fill_fraction": hole["cylinder_fill_fraction"],
                "removed_mass_kg": float(kg[0]), "cumulative_removed_mass_kg": hole["removed_mass_kg"],

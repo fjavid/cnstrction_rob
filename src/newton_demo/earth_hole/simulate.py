@@ -86,6 +86,14 @@ def plot_cycle(record, reference, metrics, config, path, label):
             axis.legend(frameon=False, fontsize=8)
     figure.suptitle(f"{label}: actual Newton rigid states against the reference. Energy is a quasi-static estimate",
                     fontsize=10, color=INK, x=.01, ha="left")
+    # At yaw zero an empty bucket can have a world-y span near 1e-24 m.
+    # Equal aspect then collapses the plan axes before tight_layout inverts them.
+    for axis in axes.flat:
+        for limits, set_limits in ((axis.get_xlim, axis.set_xlim), (axis.get_ylim, axis.set_ylim)):
+            low, high = limits()
+            if high-low < .001:
+                centre = (low+high)/2
+                set_limits(centre-.001, centre+.001)
     figure.tight_layout()
     figure.savefig(path, dpi=170)
     plt.close(figure)

@@ -804,6 +804,10 @@ class Episode:
             rows.append({"early_curl": branch is not None,
                 "early_curl_trip_time_s": float(trips[world]*dt) if branch is not None else None,
                 "early_curl_filtered_stick_torque_nm": float(torques[world]) if branch is not None else None,
+                # The trip observes sample trip_step-1. Sample trip_step is
+                # the first branch command and can saturate during the jump.
+                "early_curl_peak_stick_before_trip_nm": float(np.abs(joint_field(
+                    record["history"][:trips[world], world], "delivered_torque")[:, 2]).max()) if branch is not None else None,
                 "early_curl_exit_step": int(exits[world]) if branch is not None else None,
                 "early_curl_exit_pose": reference["pose"][exits[world]].tolist() if branch is not None else None,
                 "early_curl_trip_clock_s": float(trip_rows[world]*dt) if branch is not None else None,
@@ -811,6 +815,7 @@ class Episode:
                 "early_curl_cut_fraction": branch["cut_fraction"] if branch is not None else fraction,
                 "early_curl_no_buildable_exit_time_s": float(unavailable[world]*dt) if unavailable[world] >= 0 else None,
                 "early_curl_branch_count": len(plan["branches"]), "early_curl_rejected_branches": plan["rejected"],
+                "early_curl_duration_s": plan["curl_duration_s"],
                 "early_curl_build_seconds": plan["build_seconds"]})
         record.update(cycle_references=used, early_curl=rows, reference_phase=phase,
                       filtered_stick_torque_nm=self.filtered_stick_history.numpy()[:len(record["times"])].copy())
