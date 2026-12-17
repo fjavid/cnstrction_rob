@@ -5420,3 +5420,40 @@ are unchanged. Evidence and the reviewer prompt are in `codex/b6_sens`.
 No remote machine was contacted, no package installed, and results remain
 read-only. GPU execution, graph behavior, repeat spread and the numerical
 pass-rule conclusion remain open.
+
+### Second-design numerical sensitivity on the GPU, 2026-12-17
+
+Narval array job 12614390 at commit `1762d32`, 10 cases, each one frozen
+stroke (shallow job 12572202 cycle 1) and one full shallow episode. Results in
+`results/earth_hole_v2/numerics_12614390`, copy checked file by file; the
+table is its `numerics.md`. Nine tasks completed; `ppc_64` failed.
+
+| Case | Stroke fill change | Cycles | Final fill | J per kg | Episode s per cycle |
+|---|---:|---:|---:|---:|---:|
+| nominal 40 mm | 0 | 13 | 1.43 % | 567 | 123 |
+| nominal repeat | 0.00 | 12 | 1.72 % | 549 | |
+| coupling 2.5 ms | -5.55 pp | 14 | 1.73 % | 616 | 182 |
+| 100 iterations | -0.92 pp | 13 | 1.69 % | 591 | 175 |
+| 30 mm grid | -1.07 pp | 8 | 1.18 % | 408 | 163 |
+| seed 1 | -0.89 pp | 13 | 1.79 % | 564 | |
+| seed 2 | -1.44 pp | 13 | 1.83 % | 584 | |
+| graphs off | 0.00 | 11 | 1.74 % | 536 | 194 |
+| refined (30 mm, 2.5 ms, 100 it.) | -2.28 pp | 9 | 0.98 % | 430 | 388 |
+
+Every valid case passed the 2 % rule. Final fill spans 0.98 to 1.83 %, 0.85
+points, against a repeat spread of 0.29 points. The single frozen stroke, a
+mid-episode fill near 44 %, moves by more than 2 points under the 2.5 ms step
+(-5.5) and the refined setting (-2.3); the report flags these. The largest
+effect is on the cost of the hole, not on pass or fail: both 30 mm runs pass in
+8 or 9 cycles at 408 to 430 J per kg, against 11 to 14 cycles and 536 to 616 J
+per kg at 40 mm. A 30 mm grid costs 1.3x per cycle; the refined setting 3.2x.
+
+`ppc_64` (40 mm grid, 10 mm particles) is invalid on its first stroke:
+0.27 kg, 2.8 % of the bucket's soil, passed through the closed bucket walls
+(`bucket_wall_passage`). Ten millimetre particles on a 40 mm grid leak through
+the bucket; the 30 mm grid with the same particles does not.
+
+Run to run: the frozen stroke is bit for bit identical on the GPU, graphs on
+or off. After cycle 1 the saved particles of the two nominal episodes differ
+by at most 9e-8 m; that is enough to flip the heuristic's choice of stroke 2,
+and the episodes then differ by one cycle and 0.29 points of final fill.
