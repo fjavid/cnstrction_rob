@@ -5475,3 +5475,28 @@ and episode as invalid for `bucket_wall_passage`. Both numerics tests and all
 mappings, `bash -n` and `git diff --check` pass. The runbook
 includes the six-task submit command. GPU execution, timings and convergence
 remain unverified. No freeze, config edit, results write or remote work.
+
+### 30 mm grid check on the GPU, 2026-12-17
+
+Narval array job 12624038 at commit `2572c93`, six cases on the 30 mm grid
+with 27 particles per cell. Results in `results/earth_hole_v2/numerics_12624038`,
+copy checked file by file; the table is its `numerics.md`. All six completed.
+
+| Case | Stroke fill change | Cycles | Final fill | J per kg | Episode s per cycle |
+|---|---:|---:|---:|---:|---:|
+| 30 mm nominal | 0 | 8 | 1.17 % | 409 | 161 |
+| 30 mm repeat | 0.00 | 8 | 1.04 % | 411 | |
+| seed 1 | -0.67 pp | 8 | 2.00 % | 442 | |
+| seed 2 | -0.05 pp | 8 | 0.84 % | 443 | |
+| coupling 2.5 ms | +1.09 pp | 8 | 1.65 % | 430 | 265 |
+| 25 mm grid | +2.46 pp | 8 | 1.11 % | 435 | 215 |
+
+Every case passed in 8 cycles. Final fill spans 0.84 to 2.00 %, 1.16 points,
+with a repeat spread of 0.13 points. Energy per kg spans 409 to 443, 8 %; the
+40 mm grid gave 536 to 616 in job 12614390. The frozen stroke moves 2.46
+points of mid-episode fill at 25 mm, the only flag, against 5.55 points for
+the 2.5 ms step at 40 mm. Halving the coupling step changes the 30 mm stroke
+by 1.09 points and the episode by 0.48 points. The 30 mm grid is taken as
+converged for the study's pass rule and cycle count; energy per kg carries
+about 8 % numerical spread. Seed 1 passed at 1.999 %: the episode stops on the
+first cycle at or under 2 %, so final fills sit just under the line by design.
