@@ -5314,3 +5314,41 @@ escape with this arc on the 2,500 exits where the arc builds: both stay within
 stroke top, and at the stroke top the arc is curled further (median 0.46 rad
 against 0.16 rad for exits at 90 to 100 % of the cut). Coarse CPU soil kept on
 a late trip shows no real difference (5.12 kg arc, 5.33 kg repaired).
+
+### Hybrid early curl escape, 2026-12-17
+
+`dig.early_curl_branches` prefers the original arc when its body clearance,
+lip limits and unchanged motion gates pass, otherwise retaining the lift.
+The arc explicitly allows up to 10 mm of inward lip travel below the stroke
+top, with no inner-end overrun. Branches record their shape; cycle metrics
+and the existing cylinder ledger copy report `early_curl_shape`.
+Both shapes share one duration per stroke. Rate retry now depends on losing
+an exit or the best fallback lift closing fraction, not any rejected option.
+
+All 65 recorded strokes and 4,029 exits have 100% coverage: 2,599 arcs
+(64.51%) and 1,430 lifts (35.49%). Worst body intrusion is 3.300 mm overall
+and 3.167 mm on the branch, unchanged to reporting precision. Worst inward
+lip travel is 5.708 mm; inner-end overrun is zero under both the stroke top
+and saved local ground. Pitch medians at the top, for cut-position bands
+0-40 / 40-60 / 60-80 / 80-90 / 90-100%, change from
+-0.647 / -0.421 / -0.192 / 0.030 / 0.162 rad to
+-0.646 / -0.337 / -0.094 / 0.193 / 0.450 rad.
+Four-second strokes fall from 37 to 36; the other 29 use three seconds.
+
+Coarse CPU diagnostics are feasible and valid: a natural 180 Nm early lift
+at 38.53% cut removes 0 kg with 2.314 mm peak tracking error; the controlled
+late arc at 98.11% removes 5.120 kg with 4.843 mm peak error. The late harness
+delays eligibility to 90% of cut time and uses an 80 Nm threshold.
+At 260 Nm the hybrid takes an arc at 49.05% cut and removes 0.107 kg versus
+0.533 kg for HEAD's lift, with identical pre-trip histories. Its next cycle
+is feasible and valid and removes 2.987 kg after the load limit shrinks.
+
+Exact comparisons preserve 650 nominal arrays, 64 first-study cases, 9 PD
+arrays, 26 no-key flow arrays, 27 post-removal arrays and 121 non-timing
+non-trip export/state arrays. The non-trip ledger differs only in build
+timing and the new null shape field. All 35 cases in the two v2 test files
+pass across partitioned CPU runs, including continuation and plot checks.
+The trip assertions were rechecked on the fresh, source-hash-matched output
+after correcting their expected shape to arc. `git diff --check` passes.
+GPU replay, full-resolution soil, loaded clearance at every exit and full
+20/100-cycle hybrid episodes remain unverified.

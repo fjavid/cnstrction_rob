@@ -802,6 +802,7 @@ class Episode:
                 jump = float(np.linalg.norm(world_point(at_trip, self.config)-
                                             world_point(reference["pose"][exits[world]], self.config)))
             rows.append({"early_curl": branch is not None,
+                "early_curl_shape": branch["shape"] if branch is not None else None,
                 "early_curl_trip_time_s": float(trips[world]*dt) if branch is not None else None,
                 "early_curl_filtered_stick_torque_nm": float(torques[world]) if branch is not None else None,
                 # The trip observes sample trip_step-1. Sample trip_step is

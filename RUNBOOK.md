@@ -1743,21 +1743,27 @@ See `full_final.out`, `full_final.xml`, `final_validation.json` and
 
 ### Early curl escape repair, 2026-12-17
 
-`dig.early_curl_branches` closes while lifting the lip at the exit radius,
-then retracts to park after the lip reaches its selected lift height. For
-each exit it searches closing fractions in 5% steps across three heights:
-the cut entry height, 0.12 m higher and 0.24 m higher. It keeps the greatest
-passing closing fraction, breaking ties with the lowest lift. Extra lift
-lets the bucket close sooner in time; lower lifts preserve exits near full
-reach. Retraction starts only after the lip is above the stroke top.
-It checks the underside and back against the rasterized cut so far and
-protects their exit heights, allowing for outward movement up a 50 degree
-bank, the steepest template entry. During retraction the fixed-pitch escape
-bounds this height constraint so elevated back-wall points can descend to
-park. This conservative constraint matters because banks behind the bucket
-can rise above the stroke top. Every accepted path passes unchanged
-`motion.build` gates. A zero fraction retains the safe fixed-pitch escape.
-This searches one path family; it is not a global trajectory optimum.
+`dig.early_curl_branches` now prefers the original outward arc at each exit
+when it passes unchanged `motion.build` gates and the underside/back check
+against the rasterized cut so far, with `PLATE_INTRUSION_LIMIT_M` unchanged
+at 5 mm. The arc explicitly allows at most 10 mm of inward lip travel below
+the stroke top, but no travel past the cut's inner end below that top.
+Otherwise it uses the vertical lift, searching closing fractions in 5% steps
+at the entry height, 0.12 m higher and 0.24 m higher. The lift keeps the
+greatest passing closing fraction, breaks ties with the lowest height, and
+retains its 50 degree bank guard and zero inward travel below the top.
+Both shapes use one common curl duration per stroke. Retry at 4/3 duration
+only when a rate rejection leaves an exit unavailable or reduces the best
+fallback lift's closing fraction. A rejected arc whose fallback retains that fraction,
+or a rejected lift option matched by another height, does not trigger retry.
+Each branch records `shape`; cycle metrics and the cylinder ledger record
+the branch actually taken as `early_curl_shape` (`arc`, `lift`, or null for
+no trip). Nominal references, controllers and the existing 2x deadline stay
+unchanged. These are two candidate families, not a global trajectory optimum.
+
+The following measurements describe the preceding lift-only implementation
+at commit `79ce896`. The hybrid measurements are recorded in the latest
+PROGRESS.md entry.
 
 All 65 recorded strokes and all 4,029 exits were measured using each saved
 `ground_profile_m`, with the nominal cut prefix and every controller sample.

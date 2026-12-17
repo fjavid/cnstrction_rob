@@ -82,7 +82,10 @@ def test_gate_uses_stick_limit_after_early_curl_and_preserves_pd_rule():
           run_m=.26, bottom_z_m=.2183671375179118), .17984642456997568, 35., 3.),
     (dict(yaw_rad=.16806981922602815, end_radius_m=.53,
           run_m=.26, bottom_z_m=.17098481860789388), .12590443732896767, 35., 3.),
-], ids=["smoke_1", "smoke_2", "smoke_3", "inner", "deep_31", "deep_35", "deep_41"])
+    # Deep 42 used 4 s for rejected lift options; the accepted arc needs only 3 s.
+    (dict(yaw_rad=0., end_radius_m=.6500000000000001,
+          run_m=.26, bottom_z_m=.04542727705970861), .21375508634751117, 35., 3.),
+], ids=["smoke_1", "smoke_2", "smoke_3", "inner", "deep_31", "deep_35", "deep_41", "deep_42"])
 def test_branches_cover_cut_without_changing_nominal_reference(action, top, entry, duration):
     config = load_config("configs/earth_hole_v2/heuristic_shallow.json")
     reference = motion.build(dig.cycle_without_dump(config, action, top, entry_rad=np.radians(entry)), config)
@@ -102,22 +105,24 @@ def test_branches_cover_cut_without_changing_nominal_reference(action, top, entr
         np.testing.assert_array_equal(branch["reference"]["pose"][0], reference["pose"][branch["exit_step"]])
         np.testing.assert_allclose(branch["reference"]["pose"][-1], reference["pose"][-1], atol=1e-12)
         poses = branch["reference"]["pose"]
-        if poses[0, 0] >= poses[-1, 0]:
+        assert branch["shape"] in ("arc", "lift")
+        if branch["shape"] == "lift" and poses[0, 0] >= poses[-1, 0]:
             assert poses[:, 0].max() <= poses[0, 0]+1e-12
         assert poses[:, 1].min() >= poses[0, 1]-1e-12
         below = poses[:, 1] < top
         assert np.all(poses[below, 0] >= action["end_radius_m"]-1e-12)
-        assert np.all(poses[below, 0] >= poses[0, 0]-1e-12)
+        allowance = dig.EARLY_CURL_ARC_INWARD_LIMIT_M if branch["shape"] == "arc" else 0.
+        assert np.all(poses[below, 0] >= poses[0, 0]-allowance-1e-12)
         path = np.concatenate([reference["pose"][first:branch["exit_step"]+1], poses[1:]])
         # Flat ground inferred from the entry pose is available without terrain
         # data, and bounds the stroke's top when the minimum lift is active.
         ground = reference["pose"][first, 1]-dig.START_ABOVE_M
         assert dig.plate_intrusion(path, config, ground).max() <= dig.PLATE_INTRUSION_LIMIT_M
         assert 0 <= branch["cut_fraction"] < 1
-        assert 0 <= branch["closing_fraction"] <= 1
-        assert branch["lift_pitch_rad"] >= poses[0, 2]-1e-12
-    if action["bottom_z_m"] < top:
-        assert any(b["closing_fraction"] > 0 for b in plan["branches"])
+        if branch["shape"] == "lift":
+            assert 0 <= branch["closing_fraction"] <= 1
+            assert branch["lift_pitch_rad"] >= poses[0, 2]-1e-12
+    assert any(b["shape"] == "arc" for b in plan["branches"])
     print("BRANCHES", len(plan["branches"]), "REJECTED", len(plan["rejected"]),
           "BUILD_SECONDS", plan["build_seconds"], "MAX_CANDIDATE_GAP_M", np.diff(distance[np.asarray(candidates)-first]).max())
 
@@ -155,6 +160,46 @@ def test_duration_retry_only_for_rate_limits_rebuilds_every_exit(monkeypatch, re
     assert {len(b["reference"]["times"]) for b in plan["branches"]} == {3201 if retry else 2401}
 
 
+@pytest.mark.parametrize("lose_closing", [False, True])
+def test_rate_retry_requires_lost_closing_after_selecting_other_lifts(monkeypatch, lose_closing):
+    config = load_config("configs/earth_hole_v2/heuristic_shallow.json")
+    action = dict(yaw_rad=0., end_radius_m=.73, run_m=.26, bottom_z_m=.14908067156576366)
+    reference = motion.build(dig.cycle_without_dump(config, action, .23322591400245035), config)
+    baseline = dig.early_curl_branches(reference, config)
+    assert baseline["curl_duration_s"] == 3.
+    branch = (next(b for b in baseline["branches"] if b["shape"] == "lift" and b["closing_fraction"] > 0)
+              if lose_closing else baseline["branches"][0])
+    exit_pose = reference["pose"][branch["exit_step"]]
+    build, failures = motion.build, []
+    def reject_one_option(phases, config, **kwargs):
+        phase = phases[0]
+        points = phase["points"]
+        lift = np.all(points[:4, 0] == points[0, 0])
+        selected = (points[1, 2] >= branch["lift_pitch_rad"]-1e-12 if lose_closing
+                    else points[1, 1] == reference["pose"][reference["deadline_steps"][0], 1])
+        if phase["duration_s"] == 3. and lift and selected and np.array_equal(points[0], exit_pose):
+            failures.append(phase)
+            raise AssertionError("Reference pitch rate violation")
+        return build(phases, config, **kwargs)
+    monkeypatch.setattr(motion, "build", reject_one_option)
+    plan = dig.early_curl_branches(reference, config)
+    assert failures and not plan["rejected"]
+    assert plan["curl_duration_s"] == (4. if lose_closing else 3.)
+    assert {b["reference"]["times"][-1] for b in plan["branches"]} == {plan["curl_duration_s"]}
+    chosen = next(b for b in plan["branches"] if b["exit_step"] == branch["exit_step"])
+    assert chosen["closing_fraction"] == branch["closing_fraction"]
+
+
+def test_arc_lip_allowance_never_permits_crossing_inner_end():
+    poses = np.array([[.7, .1, 0., 0.], [.691, .11, 0., 0.], [.6, .3, 0., 0.]])
+    assert dig.escape_lip_clear(poses, .2, .65, dig.EARLY_CURL_ARC_INWARD_LIMIT_M)
+    assert not dig.escape_lip_clear(poses, .2, .65, 0.)
+    poses[1, 0] = .689
+    assert not dig.escape_lip_clear(poses, .2, .65, dig.EARLY_CURL_ARC_INWARD_LIMIT_M)
+    poses[1, 0] = .691
+    assert not dig.escape_lip_clear(poses, .2, .695, dig.EARLY_CURL_ARC_INWARD_LIMIT_M)
+
+
 def test_export_keeps_nominal_samples_before_backward_jump():
     config = load_config("configs/earth_hole_v2/heuristic_shallow.json")
     # Deep cycle 31 needs the longer retry; verify that it reaches the metrics.
@@ -183,6 +228,7 @@ def test_export_keeps_nominal_samples_before_backward_jump():
     assert record["reference_phase"][:, 0].tolist() == [1, 1, 1, 2, 2]
     assert record["early_curl"][0]["early_curl_jump_m"] < .01
     assert record["early_curl"][0]["early_curl_duration_s"] == plan["curl_duration_s"] == 4.
+    assert record["early_curl"][0]["early_curl_shape"] == branch["shape"]
     assert record["early_curl"][0]["early_curl_peak_stick_before_trip_nm"] == 1250.
 
 
@@ -217,13 +263,14 @@ def test_real_coarse_cycle_is_feasible_valid_and_exports_branch_and_soil_ledger(
     movement = row["motion"]["dig"]
     for field in ("early_curl", "early_curl_trip_time_s", "early_curl_filtered_stick_torque_nm",
                   "early_curl_exit_step", "early_curl_exit_pose", "early_curl_cut_fraction",
-                  "early_curl_duration_s", "early_curl_peak_stick_before_trip_nm"):
+                  "early_curl_duration_s", "early_curl_peak_stick_before_trip_nm", "early_curl_shape"):
         assert row[field] == movement[field]
     assert all(a["arrived"] for a in movement["arrival"])
     assert movement["maximum_tracking_error_m"] < .05
     assert movement["phase_durations"][2]["nominal_duration_s"] == 3.
     assert row["early_curl_duration_s"] == 3.
     if tripped:
+        assert row["early_curl_shape"] == "arc"
         assert row["removed_mass_kg"] > 0
         assert row["stop_reason"] is None
         next_row = result["cycles"][1]
@@ -238,6 +285,7 @@ def test_real_coarse_cycle_is_feasible_valid_and_exports_branch_and_soil_ledger(
         assert row["next_load_limit_l_m"] == pytest.approx(cylinder_episode.update_load_limit(
             .7, row["load_l_m"], 1500.))
     else:
+        assert row["early_curl_shape"] is None
         assert row["removed_mass_kg"] > 0
         assert row["early_curl_trip_time_s"] is None
         assert row["early_curl_peak_stick_before_trip_nm"] is None

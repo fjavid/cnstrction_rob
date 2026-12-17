@@ -588,7 +588,12 @@ the first study.
   110 mm into the floor; round 12 blocked a fixed-pitch lift that lost its soil, stopped the
   episode on a 0 kg trip and crashed the yaw-0 rest plot; round 13 no blockers (vertical lift with
   the most closing that keeps the body and lip out of the soil, coverage 100 %). Its recommendation,
-  not yet done: use the original arc where it builds and the new lift only for early exits.
+  approved by the user and done in round 14: use the original arc where it builds and the new lift only for early exits.
+- Batch 5, round 14, 2026-12-17 (hybrid escape: original arc where it builds and passes the body
+  and lip checks, else the lift): no blockers. 65 % of exits use the arc, coverage 100 %, worst body
+  intrusion 3.3 mm. The 4 s retry is correct but eager (36 of 65 strokes, often for one 5 % closing
+  step). A mid-cut coarse A/B (arc 0.107 kg, lift 0.533 kg) is one against five 40 mm particles;
+  compare retention by shape and cut fraction in the next GPU deep run.
 
 ## Final acceptance criteria
 
