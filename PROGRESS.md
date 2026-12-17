@@ -5352,3 +5352,44 @@ The trip assertions were rechecked on the fresh, source-hash-matched output
 after correcting their expected shape to arc. `git diff --check` passes.
 GPU replay, full-resolution soil, loaded clearance at every exit and full
 20/100-cycle hybrid episodes remain unverified.
+
+### Hybrid escape on the GPU, 2026-12-17
+
+Narval jobs 12588937 (smoke, 550 Nm trip, 3 cycles) and 12588938 (deep hole,
+1,200 Nm), both at commit `b4b702f` with tests and video skipped. Results are
+in `results/earth_hole_v2/early_curl_smoke_12588937` and
+`results/earth_hole_v2/heuristic_deep_12588938`; both copies match Narval file
+by file and byte count.
+
+Smoke: cycle 1 tripped at 43.8 % of the cut and took the lift. It kept
+0.41 kg, its cut error was 4.4 mm, and it was feasible and valid. Cycles 2 and
+3 ran normally (4.40 and 3.11 kg) after the gate shrank the load limit from
+0.70 to 0.47 L m. Stop reason cycle_budget, 7.92 kg removed, 885 J per kg.
+
+Deep: the hole passed at cycle 57 with 1.92 % fill, every cycle feasible and
+valid. It removed 239.5 kg at 608 J per kg. The earlier pass (job 12572203,
+arc only) took 66 cycles, ended at 1.77 % and used 683 J per kg.
+
+| Cycle | Cut fraction | Shape | Filtered stick at trip | Peak before trip | Kept |
+|---:|---:|---|---:|---:|---:|
+| 9 | 0.861 | arc | 1,201 Nm | 1,285 Nm | 4.22 kg |
+| 13 | 0.975 | arc | 1,201 Nm | 1,266 Nm | 6.54 kg |
+| 18 | 0.988 | arc | 1,200 Nm | 1,232 Nm | 5.01 kg |
+| 20 | 0.948 | arc | 1,203 Nm | 1,414 Nm | 5.78 kg |
+
+All four natural trips came late in the cut and took the arc. They kept 4.2 to
+6.5 kg, against 3.0 to 6.3 kg for the four arc trips of job 12572203. The only
+lift trip on the GPU so far is the smoke cycle at 44 %, which kept 0.41 kg.
+Retention by shape below 60 % of the cut therefore rests on one GPU stroke.
+Cycle 18 shows 1,500 Nm peak stick, the one-step spike at the switch; its
+peak before the trip was 1,232 Nm.
+
+The two deep runs diverge from cycle 2 (peak stick 467 against 469 Nm, same
+stroke), and the chooser picks different strokes from cycle 3. Both cycles are
+untripped, and the CPU comparisons showed untripped strokes unchanged bit for
+bit between the commits, so the cause is most likely GPU run-to-run float
+differences. This was not investigated further. The smallest soil depth under
+the bucket path over the episode was 0.143 m (0.147 m in job 12572203). The
+final cone extent is x -0.50 to 0.62 m, y -0.60 to 0.60 m. The branch body
+intrusion against saved ground was checked when the branches were built
+(at most 3.3 mm planned); it was not recomputed from the GPU soil.

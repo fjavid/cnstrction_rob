@@ -260,7 +260,12 @@ The user raised the gate target to 1,200 Nm, added the early curl and set the sh
 to 20 (`aebf4c7`). GPU reruns: shallow passed (job 12572202, 14 cycles, 1.36 %, 589 J per kg),
 deep passed (job 12572203, 66 cycles, 1.77 %, 683 J per kg), every cycle feasible and valid, four
 natural early curls in the deep run. The escape curl was then repaired so it builds along the whole
-cut (review rounds 10 to 13).
+cut (review rounds 10 to 13), then made a hybrid (round 14): the original arc where it builds
+and passes the body and lip checks, a vertical lift elsewhere (`b4b702f`). GPU reruns: smoke
+job 12588937 tripped at 44 % of the cut with the lift (0.41 kg kept, feasible and valid) and
+continued; deep job 12588938 passed at cycle 57 (1.92 %, 608 J per kg), every cycle feasible and
+valid, four late arc trips keeping 4.2 to 6.5 kg. The shallow pass (job 12572202) had no trips,
+so the escape change does not touch it. Neither deep run recorded a video.
 
 Scope: the terrain-reading heuristic adapted to the cylinder-fit rule and the deeper cut range, run
 as full episodes.
