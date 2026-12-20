@@ -303,7 +303,9 @@ Review focus: the stopping rule, and that nothing but soil limited the bucket.
 
 ### Batch 6: numerical sensitivity of the pass rule, then the freeze
 
-Status: not started. Depends on Batch 5.
+Status: step 1 done (Narval 12614390 at 40 mm, 12624038 at 30 mm; the user chose the 30 mm
+grid). The 30 mm shallow, deep and world-count runs are recorded in PROGRESS.md (2026-12-20).
+Step 2, the freeze, is in progress. Depends on Batch 5.
 
 Scope: how much the numerical settings move the quantities the new rule uses, and the freeze of
 everything the comparison depends on.

@@ -5557,3 +5557,50 @@ parsing and `git diff --check` pass. The completed 30 mm coarse dig evidence
 is retained, not rerun. The report, reviewer prompt and resumed validation
 ledger are under the same `codex/b6_grid_switch/` scratch folder.
 GPU capacity, deep cycle count and video timing remain unverified.
+
+### 30 mm runs before the freeze, 2026-12-20
+
+Three Narval jobs at commit `b4fba17`, then a deep rerun at `c2ec255`. Every
+copy in `results/earth_hole_v2/` was checked file by file against Narval.
+
+| Job | Run | Stop | Cycles | Final fill | Removed kg | J per kg |
+|---|---|---|---:|---:|---:|---:|
+| 12816196 | shallow, tests and video | hole passes | 8 | 1.75 % | 45.5 | 429 |
+| 12816200 | deep, no tests or video | no feasible stroke | 26 | 8.72 % | 154.1 | 457 |
+| 12826045 | deep rerun, no tests or video | hole passes | 42 | 1.64 % | 220.6 | 509 |
+
+The 40 mm deep run (job 12588938) passed in 57 cycles at 608 J/kg.
+
+Deep job 12816200 stalled after cycle 26. The planner's load limit had fallen
+to 0.3314 L m and the smallest candidate stroke needed 0.332 L m. The limit
+only grew after an executed stroke, so no stroke could run. The user chose
+"grow and retry" (SPECS decision block, 2026-12-20). On a stall where some
+candidate failed only on the load limit, the planner raises the limit by 10 %
+and searches again in the same cycle, up to 1.4 L m. Each cycle records
+`load_limit_retries` and `planned_load_limit_l_m`. The rerun used no retries:
+its strokes differed from cycle 3 on through GPU run-to-run noise and it never
+stalled. The retry rule is tested on CPU only so far.
+
+In the rerun, cycle 36 (end radius 0.86 m, 50° entry, 3.82 kg removed) was
+followed by the fill rising from 4.37 % to 23.21 %. The next five cycles
+brought it back to 1.64 %. The cause is not yet examined.
+
+The shallow job's episode, report and video completed, but the job ended with
+exit code 124: the CPU test step hit its 4500 s cap after 70 passing tests.
+Both episode scripts now allow 9000 s for tests (05:35:00 shallow, 16:45:00
+deep).
+
+World-count benchmark, job 12816194 (`bed_grid30_12816194`), three repeats
+per count, no failures:
+
+| Worlds | Seconds per cycle per world | GPU memory peak |
+|---:|---:|---:|
+| 1 | 102 | 2.6 GB |
+| 2 | 91 | 4.5 GB |
+| 3 | 96 | 6.7 GB |
+| 4 | 92 | 8.8 GB |
+| 6 | 91 | 13.2 GB |
+| 8 | 90 | 17.5 GB |
+
+One A100 is nearly saturated by one 30 mm world. From 2 to 8 worlds the
+throughput changes by under 1 %, and each world adds about 2.2 GB.
