@@ -337,6 +337,7 @@ def run_episode(config, output):
     path = np.zeros(fields["final_surface"].shape, dtype=bool)
     yaw, rejected, row = 0., [], None
     load_limit, infeasible_cycles = INITIAL_LOAD_LIMIT_L_M, []
+    load_limit_retries, planned_load_limit = 0, load_limit
     speed = np.linalg.norm(initial["velocities"][0], axis=1)
     # Initial settling is the established 0.6 s setup. The stop requires a settled
     # post-removal state; unsettled untouched soil must not prevent the first cut.
@@ -345,7 +346,14 @@ def run_episode(config, output):
     for index in range(budget):
         if reason:
             break
+        load_limit_retries = 0
         chosen, rejected, reason = choose_stroke(fields, hole, config, yaw, load_limit)
+        while (chosen is None and reason == "no_feasible_stroke" and load_limit < MAX_LOAD_LIMIT_L_M
+               and any(row["reason"] == "load_limit" for row in rejected)):
+            load_limit = min(load_limit*LOAD_LIMIT_GROWTH, MAX_LOAD_LIMIT_L_M)
+            load_limit_retries += 1
+            chosen, rejected, reason = choose_stroke(fields, hole, config, yaw, load_limit)
+        planned_load_limit = load_limit
         if chosen is None:
             break
         reference = chosen.pop("reference")
@@ -372,6 +380,7 @@ def run_episode(config, output):
                              valid=checks[0]["valid_physics"], removed_kg=float(kg[0]),
                              early_curl=metrics[0]["dig"].get("early_curl", False))
         row = {"cycle": index+1, "world": 0, **chosen, "rejected_candidates": rejected,
+               "load_limit_retries": load_limit_retries, "planned_load_limit_l_m": planned_load_limit,
                "hole": hole, "cylinder_fill_fraction": hole["cylinder_fill_fraction"],
                "removed_mass_kg": float(kg[0]), "cumulative_removed_mass_kg": hole["removed_mass_kg"],
                "estimated_pump_energy_j": metrics[0]["estimated_pump_energy_j"], "energy_kind": ENERGY_KIND,
@@ -397,6 +406,7 @@ def run_episode(config, output):
                        f"Cylinder heuristic, cycle {index+1}, {key}", extra=extra)
         yaw = chosen["action"]["yaw_rad"]
     write_json(output/"terminal.json", {"stop_reason": reason or "cycle_budget", "rejected_candidates": rejected,
+               "load_limit_retries": load_limit_retries, "planned_load_limit_l_m": planned_load_limit,
                "rejected_candidate_counts": rejection_counts(rejected),
                "stop_interpretation": stop_interpretation(reason or "cycle_budget", rejection_counts(rejected), row, infeasible_cycles)})
     return report(output)

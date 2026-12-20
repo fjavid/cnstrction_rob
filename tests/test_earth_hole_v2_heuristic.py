@@ -643,3 +643,93 @@ def test_episode_continues_after_infeasible_cycle_and_cli_retains_failure(tmp_pa
     with pytest.raises(SystemExit) as status:
         cylinder_episode.main()
     assert status.value.code == 1
+
+
+@pytest.fixture
+def stubbed_cylinder_episode(monkeypatch):
+    from newton_demo.earth_hole import episode, removal, simulate
+
+    config = load_config(CONFIG, {"episode": {"maximum_cycles": 2}})
+    points, executed = np.zeros((1, 1, 3)), []
+    stub = SimpleNamespace(worlds=1, particles_per_world=1, graph=None, device="cpu", statics=[],
+        settle=lambda seconds: {"positions": points, "velocities": points, "mass": 1.},
+        mpm=SimpleNamespace(check_sparse_grid_rebuild_status=lambda: None))
+    monkeypatch.setattr(episode, "Episode", lambda *args: stub)
+    monkeypatch.setattr(removal, "settled_surfaces", lambda *args: [.26])
+    fields = {"final_surface": np.zeros((1, 1)), "initial_surface": np.zeros((1, 1))}
+    monkeypatch.setattr(cylinder_episode, "cylinder_fill", lambda *args: (
+        {"passed": False, "cylinder_fill_fraction": .5, "removed_mass_kg": float(len(executed))}, fields))
+
+    def dig_step(episode, references, removed):
+        executed.append(references[0])
+        record = {"particles": points, "history": np.zeros((1, 1, 1)), "final_q": np.zeros((1, 4))}
+        records = {key: record for key in ("dig", "rest_before", "rest_after")}
+        records["hold_references"] = references
+        movement = {"estimated_pump_energy_j": 10., "feasible": True,
+                    "dig": {"peak_delivered_torque_nm": [0., 0., 490., 0.]}, "rests": [{}, {}]}
+        return records, [movement], [{"settled": True, "valid_physics": True}], [1.]
+
+    monkeypatch.setattr(removal, "dig_step", dig_step)
+    monkeypatch.setattr(episode, "joint_field", lambda *args: np.zeros((1, 4)))
+    monkeypatch.setattr(cylinder_episode, "forward", lambda *args: np.zeros((2, 4)))
+    monkeypatch.setattr(cylinder_episode, "outline_clearance", lambda *args: {"clear": True})
+    monkeypatch.setattr(cylinder_episode, "path_columns", lambda *args: np.zeros((1, 1), dtype=bool))
+    monkeypatch.setattr(cylinder_episode, "terrain_diagnostics", lambda *args: {"minimum_soil_depth_under_path_m": .2})
+    monkeypatch.setattr(simulate, "save_cycle", lambda *args, **kwargs: None)
+    return config, executed
+
+
+@pytest.mark.parametrize("threshold, expected_limits, expected_retries", [
+    (.4, [.7, .77], [0, 0]),
+    (.8, [.7, .77, .847, .9317], [2, 0]),
+])
+def test_episode_retries_load_limit_before_stroke(tmp_path, monkeypatch, stubbed_cylinder_episode,
+                                                 threshold, expected_limits, expected_retries):
+    config, executed = stubbed_cylinder_episode
+    limits, execution_counts = [], []
+
+    def choose(fields, hole, config, yaw, load_limit):
+        limits.append(load_limit)
+        execution_counts.append(len(executed))
+        if load_limit < threshold:
+            return None, [{"reason": "load_limit"}], "no_feasible_stroke"
+        return {"action": {"yaw_rad": .1}, "reference": {"pose": np.zeros((1, 4))},
+                "load_l_m": threshold, "load_limit_l_m": load_limit}, [], None
+
+    monkeypatch.setattr(cylinder_episode, "choose_stroke", choose)
+    result = cylinder_episode.run_episode(config, tmp_path)
+    assert result["cycles_run"] == len(executed) == 2
+    assert result["stop_reason"] == "cycle_budget"
+    assert limits == pytest.approx(expected_limits)
+    assert execution_counts == [0]*(expected_retries[0]+1)+[1]
+    assert [row["load_limit_retries"] for row in result["cycles"]] == expected_retries
+    for row, limit in zip(result["cycles"], expected_limits[-2:]):
+        assert row["planned_load_limit_l_m"] == row["load_limit_l_m"] == pytest.approx(limit)
+        assert row["next_load_limit_l_m"] == pytest.approx(limit*1.1)
+    assert result["terminal"]["load_limit_retries"] == 0
+    assert result["terminal"]["planned_load_limit_l_m"] == pytest.approx(expected_limits[-1])
+    assert report(tmp_path) == result
+
+
+@pytest.mark.parametrize("threshold, retries, final_limit", [(0., 0, .7), (.8, 2, .847), (np.inf, 8, 1.4)])
+def test_episode_stops_when_load_limit_cannot_help(tmp_path, monkeypatch, stubbed_cylinder_episode,
+                                                 threshold, retries, final_limit):
+    config, executed = stubbed_cylinder_episode
+    limits = []
+
+    def choose(fields, hole, config, yaw, load_limit):
+        limits.append(load_limit)
+        gate = "load_limit" if load_limit < threshold else "reach"
+        return None, [{"reason": gate}], "no_feasible_stroke"
+
+    monkeypatch.setattr(cylinder_episode, "choose_stroke", choose)
+    result = cylinder_episode.run_episode(config, tmp_path)
+    assert result["stop_reason"] == "no_feasible_stroke"
+    assert result["cycles_run"] == len(executed) == 0
+    assert len(limits) == retries+1
+    assert limits[-1] == pytest.approx(final_limit)
+    assert all(limit <= cylinder_episode.MAX_LOAD_LIMIT_L_M for limit in limits)
+    terminal = json.loads((tmp_path/"terminal.json").read_text())
+    assert result["terminal"] == terminal
+    assert terminal["load_limit_retries"] == retries
+    assert terminal["planned_load_limit_l_m"] == pytest.approx(final_limit)

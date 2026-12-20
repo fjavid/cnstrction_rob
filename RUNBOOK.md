@@ -965,8 +965,9 @@ EARTH_HOLE_EGL_DEVICE=${EARTH_HOLE_EGL_DEVICE:-0} PYTHONPATH=src python -m newto
 The current jobs use the measured 30 mm rate of about 161 wall seconds per
 cycle, retaining 20 shallow and 100 deep cycles. Episode caps are 4500 and
 20700 s; video caps are 6000 and 30000 s for the denser particle recording.
-Each keeps 4500 s for CPU tests and 600 s for reporting and margin. Allocation
-limits are 04:20:00 shallow and 15:30:00 deep on one A100, 12 CPUs and 60 GB
+Each keeps 9000 s for CPU tests, raised from 4500 s after shallow job
+12816196 timed out in its tests, and 600 s for reporting and margin. Allocation
+limits are 05:35:00 shallow and 16:45:00 deep on one A100, 12 CPUs and 60 GB
 host RAM. The derivation and expected GPU hours are under "30 mm nominal jobs
 before the freeze" below. These are estimates pending the new GPU runs.
 
@@ -1984,18 +1985,19 @@ environment. Each reserves one A100, 12 CPUs and 60 GB host RAM:
 
 ```bash
 sbatch scripts/narval/bed_grid30.sbatch       # 03:30:00
-sbatch scripts/narval/heuristic_shallow.sbatch # 04:20:00, tests and world-0 video on
-sbatch scripts/narval/heuristic_deep.sbatch    # 15:30:00, tests and world-0 video on
+sbatch scripts/narval/heuristic_shallow.sbatch # 05:35:00, tests and world-0 video on
+sbatch scripts/narval/heuristic_deep.sbatch    # 16:45:00, tests and world-0 video on
 ```
 
 | Job | Expected episode/benchmark GPU h | Expected whole allocation GPU h | Allocation limit |
 | --- | ---: | ---: | --- |
 | World counts, 18 measurements | 2.52 | 2.52 | 03:30:00 |
-| Shallow, 8 cycles / all 20 | 0.36 / 0.89 | 1.65 / 2.69 | 04:20:00 |
-| Deep, 57 cycles / all 100 | 2.55 / 4.47 | 5.87 / 9.57 | 15:30:00 |
+| Shallow, 8 cycles / all 20 | 0.36 / 0.89 | 1.65 / 2.69 | 05:35:00 |
+| Deep, 57 cycles / all 100 | 2.55 / 4.47 | 5.87 / 9.57 | 16:45:00 |
 
 Heuristic whole-allocation estimates include CPU tests while the GPU is reserved
-(3471 s measured previously) and video. Shallow's eight cycles were measured
+(3471 s measured at 40 mm; job 12816196 needed more than 4500 s, so the
+9000 s cap may be used) and video. Shallow's eight cycles were measured
 at 30 mm. Deep's 57 cycles are the old 40 mm result, a timing scenario rather
 than a prediction of the new stopping count. Video estimates retain 163 frames
 per cycle and scale the measured 51 s / 294 frames by 1280000/243000 particles.
@@ -2047,6 +2049,6 @@ tests and world-0 video. At 161 s/cycle, shallow's full budget needs 3220 s;
 `100 * 161 * 1.25 + 300 = 20425` s rounds to a 20700 s episode cap, so the
 full unchanged budget fits. Estimated video times are 2978.82 s shallow and
 14894.10 s deep at full budgets; doubling and rounding gives 6000 and 30000 s
-caps. Adding 4500 s tests and 600 s reporting gives the allocation limits above.
+caps. Adding 9000 s tests and 600 s reporting gives the allocation limits above.
 Heuristic outputs remain `results/earth_hole_v2/heuristic_shallow_<jobid>` and
 `results/earth_hole_v2/heuristic_deep_<jobid>`.

@@ -138,6 +138,17 @@ replanning every cycle.
   - Before the freeze, a short GPU check at 30 mm: a repeat, seeds 1 and 2, a
     2.5 ms coupling step and a 25 mm grid, to show 30 mm is close to
     converged.
+- User decision, 2026-12-20, after the deep 30 mm run (Narval 12816200):
+  the episode stopped after cycle 26 because the load limit was 0.3314 L m
+  and the smallest candidate load was 0.332 L m. The limit only grew after
+  an executed stroke, so the planner could not recover. Grow and retry in
+  the same cycle: when no stroke is chosen with `no_feasible_stroke` and
+  at least one rejection is `load_limit`, raise the limit to
+  `min(limit*LOAD_LIMIT_GROWTH, MAX_LOAD_LIMIT_L_M)` and choose again.
+  Repeat until a stroke is chosen, the cap has been tried, or no load-limit
+  rejection remains. Feedback after a stroke starts from the raised limit.
+  Record `load_limit_retries` and `planned_load_limit_l_m` in each cycle and
+  the terminal record; runs without a stall keep their choices and limits.
 - No disposal rule and no dumping (user decisions, 2026-12-13). Dumping is
   treated as a separate problem and is not simulated. A cycle is approach, dig,
   lift. The soil in the lifted bucket is taken out of the simulation (R9).

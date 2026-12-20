@@ -3,20 +3,21 @@
 # Reruns of a commit whose tests already ran on Narval may set
 # EARTH_HOLE_SKIP_TESTS=1 and EARTH_HOLE_SKIP_VIDEO=1. Both default off.
 # Scalar reporting always runs, before video, even after episode failure.
-# Narval CPU tests measured 3471 s; retain the 4500 s cap.
+# Narval CPU tests measured 3471 s at 40 mm. Job 12816196 hit the 4500 s cap
+# after 70 passing tests; the cap is now 9000 s.
 # 30 mm job 12624038: 1291 s / 8 cycles, about 161 s/cycle.
 # 20 * 161 * 1.25 + 300 setup = 4325 s; round episode cap to 4500 s.
 # Video on EGL device 0: 20 * 163 = 3260 frames.
 # 3260 * (51 s / 294 frames) * (1280000 / 243000) = 2978.82 s.
 # 2x margin = 5957.64 s; rounded video cap 6000 s.
-# 4500 tests + 4500 episode + 6000 video + 600 report/margin
-# = 15600 s (04:20:00). Tests and world-0 video remain on by default.
+# 9000 tests + 4500 episode + 6000 video + 600 report/margin
+# = 20100 s (05:35:00). Tests and world-0 video remain on by default.
 #SBATCH --job-name=earth-hole-shallow
 #SBATCH --account=def-mmehride_gpu
 #SBATCH --gpus-per-node=a100:1
 #SBATCH --cpus-per-task=12
 #SBATCH --mem=60G
-#SBATCH --time=04:20:00
+#SBATCH --time=05:35:00
 #SBATCH --output=earth_hole_shallow_%j.out
 set -uo pipefail
 cd "$SLURM_SUBMIT_DIR"
@@ -33,7 +34,7 @@ nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader > 
 cat "$output/gpu.txt"
 if [[ "${EARTH_HOLE_SKIP_TESTS:-0}" != 1 ]]; then
   step "CPU tests (a failure does not stop GPU steps)"
-  timeout 4500s python -m pytest -q -p no:cacheprovider tests/test_earth_hole_v2_heuristic.py \
+  timeout 9000s python -m pytest -q -p no:cacheprovider tests/test_earth_hole_v2_heuristic.py \
     tests/test_earth_hole_v2_bed.py tests/test_earth_hole_removal.py tests/test_earth_hole_dig.py \
     tests/test_earth_hole_v2_cylinder.py tests/test_earth_hole_v2_lip.py tests/test_earth_hole_robot.py \
     -k "not gpu" 2>&1 | tee "$output/cpu_tests.log" || status=$?
