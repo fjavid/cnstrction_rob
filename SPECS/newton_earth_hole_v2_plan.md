@@ -244,6 +244,87 @@ replanning every cycle.
 - The heuristic is adapted to the new rule and bucket, then frozen before the
   study scenes run.
 
+#### Freeze decisions, 2026-12-20
+
+These decisions supersede the earlier centre and provisional budget decisions
+where stated. `configs/earth_hole_v2/freeze.json` pins the values and gives a
+one-line source for each. It is a decision record, not a configuration loader.
+
+- Both deep heuristic runs, 12588938 and
+  12826045, record in `summary.json` / `terrain` that the 0.4 m diameter,
+  0.25 m deep hole's cone reaches the machine-side bed wall: wall x = -0.5 m,
+  gap 0 m, machine-side runout 0.40 m. That runout is clipped by the wall; the
+  unclipped maximum runout was 0.43 to 0.45 m. Only that hole moves 0.15 m away from
+  the machine, from centre [0.1, 0.0] to [0.25, 0.0] m, increasing swing
+  radius from 0.90 to 1.05 m. Its machine-side rim is then 0.55 m from the
+  wall, so the expected margin is about 0.10 m. All other holes stay at
+  [0.1, 0.0] m.
+  `heuristic_deep.json` carries the override. The yaw span, end-radius
+  search, floor sweep and terrain diagnostics already use the configured
+  centre; no heuristic source change is needed. An initial-stroke planning
+  check does not establish full-depth reach or wall clearance of the final
+  cone. The orchestrator will submit a GPU deep episode at the new centre.
+- `cylinder_fill_penalty_weight` is not frozen
+  now. Its freeze entry is null; the config's 1.0 remains provisional. Set
+  and freeze the weight in the pilot once the planners exist, as R1 says.
+  At `energy_reference_j = 5000`, weight 1.0 values one percentage point of
+  fill at 50 J, while the heuristic spent about 200 J per point on the
+  0.10 m hole (12816196) and 1,150 J per point on the deepest hole
+  (12826045). Thus 1.0 is too low to reward excavation at those observed
+  costs. These are quasi-static energy estimates, not measured consumption.
+- Study jobs use 8 worlds. Benchmark 12816194 measured about
+  90 s per cycle per world from 2 to 8 worlds (individual medians 90 to
+  96 s), and 17.5 GB at 8 worlds on an A100. This is the user's selection;
+  the benchmark's automatic smallest-within-5% rule recommended 2. Heuristic
+  episodes stay at one world. The study-world value is recorded for the
+  future planner configs; the current scene and episode configs remain at 1.
+- Each hole gets
+  `max(20, 2 * ceil(upper soil mass from the R8 table / 5 kg))` cycles.
+  The budget comes from the R8 upper mass estimate, not the cycle at which
+  an observed episode passed. Shallow stays at 20; deep changes to 114.
+
+  | Diameter (m) | Depth (m) | R8 upper mass (kg) | Maximum cycles |
+  | --- | --- | --- | --- |
+  | 0.3 | 0.05 | 10 | 20 |
+  | 0.3 | 0.10 | 33 | 20 |
+  | 0.3 | 0.15 | 74 | 30 |
+  | 0.3 | 0.20 | 137 | 56 |
+  | 0.3 | 0.25 | 227 | 92 |
+  | 0.4 | 0.05 | 16 | 20 |
+  | 0.4 | 0.25 | 281 | 114 |
+
+- Bed 1.6 x 1.6 x 0.5 m at the
+  existing `scene.json` bounds and floor; 30 mm grid / 10 mm particles;
+  lip from 0.04 m below the bottom to 0.01 m under the original surface;
+  blunt lip; 2% cylinder-fill rule. The load gate retains 1,200 Nm target,
+  490 Nm fitted baseline, initial/minimum/maximum limits 0.70/0.20/1.40 L m,
+  minimum update load 0.15 L m, growth 1.10 and forward margin 0.05 m.
+  Early curl retains 1,200 Nm, 50 ms filtering, 10 mm exit spacing before
+  build rejections and 1,500 Nm feedback to the gate. The same-cycle grow
+  and retry rule decided above on 2026-12-20 is pinned unchanged. The
+  heuristic retains its 75 mm bite guard, taper to 17 mm at 0.12 m ground
+  depth, 0.08 m floor sweep, 0.05 m dilation and existing radial search
+  constants. No controller, acceptance limit or heuristic constant changes.
+
+Provenance for the comparison: heuristic pilot episodes informed the centre
+(12394505, then 12588938 and 12826045), the floor sweep/dilation and bite
+taper, the fitted 490 Nm baseline and empirical load limits, the 1,200 Nm
+gate/early-curl decision (12474212/12474213), and grow-and-retry (12816200).
+The 30 mm choice also used shallow heuristic episodes in numerical pilots
+12614390 and 12624038. The R8 cone estimates use the first study's settled
+heuristic sections; the new budgets apply the stated formula to those estimates.
+Bed and blunt-lip decisions used separate floor and single-stroke pilots;
+8 worlds comes from a throughput benchmark. The energy-per-fill observations
+explain deferral of the penalty and do not set a frozen weight.
+
+Those tuning runs are development evidence, not independent tests of the
+frozen heuristic. Do not reuse their outcomes as held-out comparison results.
+Later comparisons must use fresh runs with the freeze and must disclose that
+these hole sizes were used in development: a fresh run alone does not make a
+previously tuned hole size held out. No later planner comparison result has
+been used to set this freeze. The new-centre GPU run is a geometry check,
+not permission to retune from an eventual comparison result.
+
 ### R7. Soil bed (user decision, 2026-12-13)
 
 - The bucket must never come near the rigid tray floor under the soil, and

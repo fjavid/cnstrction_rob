@@ -967,7 +967,8 @@ cycle, retaining 20 shallow and 100 deep cycles. Episode caps are 4500 and
 20700 s; video caps are 6000 and 30000 s for the denser particle recording.
 Each keeps 9000 s for CPU tests, raised from 4500 s after shallow job
 12816196 timed out in its tests, and 600 s for reporting and margin. Allocation
-limits are 05:35:00 shallow and 16:45:00 deep on one A100, 12 CPUs and 60 GB
+limits are 05:35:00 shallow and 18:40:00 deep (deep resized for the frozen
+114-cycle budget: 23400 s episode, 34000 s video) on one A100, 12 CPUs and 60 GB
 host RAM. The derivation and expected GPU hours are under "30 mm nominal jobs
 before the freeze" below. These are estimates pending the new GPU runs.
 
@@ -1986,14 +1987,14 @@ environment. Each reserves one A100, 12 CPUs and 60 GB host RAM:
 ```bash
 sbatch scripts/narval/bed_grid30.sbatch       # 03:30:00
 sbatch scripts/narval/heuristic_shallow.sbatch # 05:35:00, tests and world-0 video on
-sbatch scripts/narval/heuristic_deep.sbatch    # 16:45:00, tests and world-0 video on
+sbatch scripts/narval/heuristic_deep.sbatch    # 18:40:00, tests and world-0 video on
 ```
 
 | Job | Expected episode/benchmark GPU h | Expected whole allocation GPU h | Allocation limit |
 | --- | ---: | ---: | --- |
 | World counts, 18 measurements | 2.52 | 2.52 | 03:30:00 |
 | Shallow, 8 cycles / all 20 | 0.36 / 0.89 | 1.65 / 2.69 | 05:35:00 |
-| Deep, 57 cycles / all 100 | 2.55 / 4.47 | 5.87 / 9.57 | 16:45:00 |
+| Deep, 57 cycles / all 100 | 2.55 / 4.47 | 5.87 / 9.57 | 18:40:00 |
 
 Heuristic whole-allocation estimates include CPU tests while the GPU is reserved
 (3471 s measured at 40 mm; job 12816196 needed more than 4500 s, so the
@@ -2052,3 +2053,22 @@ full unchanged budget fits. Estimated video times are 2978.82 s shallow and
 caps. Adding 9000 s tests and 600 s reporting gives the allocation limits above.
 Heuristic outputs remain `results/earth_hole_v2/heuristic_shallow_<jobid>` and
 `results/earth_hole_v2/heuristic_deep_<jobid>`.
+
+### Frozen deep-hole centre check, 2026-12-20
+
+After the freeze tests, the orchestrator submits the 0.4 x 0.25 m hole at
+centre [0.25, 0.0] m (1.05 m swing radius), with its 114-cycle budget:
+
+```bash
+EARTH_HOLE_SKIP_TESTS=1 EARTH_HOLE_SKIP_VIDEO=1 sbatch --time=07:00:00 scripts/narval/heuristic_deep.sbatch
+```
+
+This uses one A100 and one heuristic world. The script's episode cap is now
+23,400 s, sized for the 114-cycle budget, which leaves 1,800 s within the
+seven-hour allocation for setup and reporting.
+The CPU planning-only check on a synthetic flat settled surface at z=0.254 m
+returned a stroke at the new centre in 10.2 s, with clear floor/wall checks;
+it did not simulate soil or verify full-depth reach. Inspect the new run's
+`summary.json` / `terrain` for machine-side wall contact and gap, plus its
+per-cycle feasibility, physics validity and terminal stop. This submission
+command was recorded, not run as part of the freeze.

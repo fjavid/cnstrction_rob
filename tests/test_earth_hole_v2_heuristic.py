@@ -26,8 +26,9 @@ def test_second_study_centre_and_unchanged_first_study_and_lip_pilot():
     for path in (CONFIG, DEEP, ROOT/"configs/earth_hole_v2/scene.json"):
         config = load_config(path)
         centre = config["target"]["footprint"]["center_xy_m"]
-        assert centre == [.1, 0.]
-        assert np.linalg.norm(np.array(centre)-config["excavator"]["swing_axis_xy_m"]) == pytest.approx(.9)
+        assert centre == ([.25, 0.] if path == DEEP else [.1, 0.])
+        radius = 1.05 if path == DEEP else .9
+        assert np.linalg.norm(np.array(centre)-config["excavator"]["swing_axis_xy_m"]) == pytest.approx(radius)
     for path in (ROOT/"configs/earth_hole/pilot.json", ROOT/"configs/earth_hole_v2/lip_pilot.json"):
         assert load_config(path)["target"]["footprint"]["center_xy_m"] == [.1, 0.]
 
