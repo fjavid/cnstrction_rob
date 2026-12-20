@@ -1,5 +1,6 @@
 #!/bin/bash
 # Fixed deeper bed, full no-dump cycle benchmark, and paired floor-depth diagnostic.
+# Historical 40 mm job; reruns now use 30 mm via scene.json and must not reuse results/earth_hole_v2/bed.
 # Run this job alone on its GPU. No installation or copied result inputs are needed.
 # 547200/243000 = 2.25185 times the particles. At 8 worlds, 16*2.25185 = 36.03 wall s/sim s.
 # Three repeats of counts 1+2+3+4+6+8: 72 world-cycles * (10.5+.6) * 36.03/8 = 3599 s.

@@ -562,7 +562,8 @@ def test_cone_runout_and_floor_cover_ignore_disconnected_lowering(terrain):
 
 
 def test_cpu_episode_cli_writes_recomputable_cycle_and_report(tmp_path):
-    override = {"simulation": {"device": "cpu", "particle_spacing_m": .04, "mpm_iterations": 10},
+    # This coarse fixture keeps one particle per 40 mm MPM cell.
+    override = {"simulation": {"device": "cpu", "grid_spacing_m": .04, "particle_spacing_m": .04, "mpm_iterations": 10},
                 "episode": {"maximum_cycles": 1}, "visualization": {"record_particles": False}}
     run = subprocess.run([sys.executable, "-O", "-m", "newton_demo.earth_hole.cylinder_episode",
         "--config", str(CONFIG), "--output", str(tmp_path), "--override", json.dumps(override)], cwd=ROOT, capture_output=True, text=True)

@@ -18,7 +18,9 @@ def cpu_bed_run(output):
     from newton_demo.earth_hole.episode import Episode
     from newton_demo.earth_hole.removal import dig_step, settled_surfaces
     from newton_demo.earth_hole.scene import site_walls
-    override = {"simulation": {"device": "cpu", "world_count": 1, "particle_spacing_m": .04, "mpm_iterations": 10},
+    # Keep the original one-particle-per-cell coarse fixture at 40 mm.
+    override = {"simulation": {"device": "cpu", "world_count": 1, "grid_spacing_m": .04,
+                               "particle_spacing_m": .04, "mpm_iterations": 10},
                 "visualization": {"record_particles": False}}
     old = load_config(ROOT/"configs/earth_hole/pilot.json", override)
     old_episode = Episode(old, old["motion"]["park_pose"], 1.)
@@ -72,9 +74,9 @@ def test_new_scene_builds_at_original_surface_with_lowered_floor(cpu_run):
     from newton_demo.earth_hole.scene import soil_points
     config = load_config(CONFIG)
     points, mass, spacing = soil_points(config)
-    assert len(points) == 120*120*38 == 547200
+    assert len(points) == 160*160*50 == 1280000
     assert len(points)*mass == pytest.approx(2048.)
-    np.testing.assert_allclose(spacing, [1.6/120, 1.6/120, .5/38])
+    np.testing.assert_allclose(spacing, [.01, .01, .01])
     floor = cpu_run["statics"][-1]
     assert floor[0, 2]+floor[1, 2] == pytest.approx(-.24)
     # Compare settled beds at the same coarse resolution. Their height estimator
@@ -131,7 +133,8 @@ def test_lowered_floor_monitor_counts_only_particles_below_site_floor():
     config = load_config(CONFIG)
     device = initialize("cpu")
     with wp.ScopedDevice(device):
-        points = wp.array([[0., 0., -.01], [0., 0., -.259], [0., 0., -.261]], dtype=wp.vec3)
+        boundary = config["site"]["floor_z_m"]-.5*config["simulation"]["grid_spacing_m"]
+        points = wp.array([[0., 0., -.01], [0., 0., boundary+.001], [0., 0., boundary-.001]], dtype=wp.vec3)
         event = wp.zeros(3, dtype=int)
         wp.launch(monitor_floor, dim=3, inputs=[wp.zeros(1, dtype=int), points,
             wp.array([wp.transform_identity()], dtype=wp.transform), 1, 0, 3,
@@ -204,6 +207,53 @@ def test_benchmark_selects_smallest_count_near_best_and_never_selects_partial_cp
         row["captured_graph_used"] = False
         row["gpu_mempool_high_bytes"] = None
     assert report(tmp_path, rows)["chosen_world_count"] is None
+
+
+@pytest.mark.parametrize("failure", [None, "CUDA error: out of memory",
+    "Warp error: Failed to allocate 80000000 bytes on device 'cuda:0'", "Sparse grid overflow"])
+def test_world_count_benchmark_preserves_completed_counts_and_stops_on_failure(tmp_path, monkeypatch, failure):
+    import ast
+    from pathlib import Path
+    from newton_demo.earth_hole import bed
+    calls = []
+
+    def measure(command, *, cwd, stdout, stderr):
+        # Exercise the real reporting path with isolated measurements replaced by small rows.
+        call = ast.parse(command[-1]).body[-1].value
+        worlds, graph, path, config_path, overrides = [ast.literal_eval(arg) for arg in call.args]
+        assert graph and config_path == str(CONFIG) and overrides is None
+        saved = json.loads((tmp_path/"benchmark.json").read_text())
+        assert len(saved["rows"]) == len(calls)
+        calls.append(worlds)
+        if worlds == 3 and failure:
+            stdout.write(failure)
+            return 1
+        row = {"worlds": worlds, "world_seconds_per_wall_second": .2,
+               "stepping_seconds": 10., "setup_seconds": 2., "gpu_mempool_high_bytes": worlds*10**9,
+               "seconds_per_cycle_per_world": 60./worlds, "timed_span": "dig_step",
+               "captured_graph_used": True, "feasible": [True]*worlds, "valid_physics": [True]*worlds}
+        Path(path).write_text(json.dumps(row))
+        return 0
+
+    monkeypatch.setattr(bed.subprocess, "call", measure)
+    if failure == "Sparse grid overflow":
+        with pytest.raises(RuntimeError, match="Benchmark failed at 3 worlds"):
+            bed.world_count_benchmark(tmp_path)
+    else:
+        bed.world_count_benchmark(tmp_path)
+    result = json.loads((tmp_path/"benchmark.json").read_text())
+    assert calls == ([1]*3+[2]*3+[3] if failure else [w for w in (1, 2, 3, 4, 6, 8) for _ in range(3)])
+    assert result["complete"] is (failure is None)
+    assert [row["worlds"] for row in result["table"]] == ([1, 2] if failure else [1, 2, 3, 4, 6, 8])
+    assert all(row["repeats"] == 3 for row in result["table"])
+    assert result["table"][1]["seconds_per_cycle_per_world_median"] == 30.
+    assert result["table"][1]["gpu_mempool_high_gb"] == 2.
+    assert result["chosen_world_count"] == (None if failure else 8)
+    if failure:
+        reason = "measurement_failed" if failure == "Sparse grid overflow" else "out_of_memory"
+        assert result["stop_reason"] == reason
+        assert result["failures"] == [{"worlds": 3, "repeat": 0, "exit_code": 1,
+                                       "reason": reason, "log": "w003_graph_r0.log"}]
 
 
 def test_floor_pit_selection_is_floor_independent_and_conserves_mass(cpu_run):

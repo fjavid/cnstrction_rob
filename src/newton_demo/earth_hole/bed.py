@@ -1,9 +1,11 @@
-"""New-bed settling and floor-depth diagnostics; no planner or heuristic episode."""
+"""Second-study bed diagnostics and world-count benchmark; no heuristic episode."""
 
 import argparse
 import copy
 import json
 from pathlib import Path
+import subprocess
+import sys
 
 import numpy as np
 
@@ -23,6 +25,52 @@ LOWER_FLOOR_M = .12
 PIT_DEPTH_M = .20
 GROUND_TOLERANCE_M = .005
 MAX_PIT_REST_S = 10
+
+
+def world_count_benchmark(output, config_path=CONFIG, overrides=None):
+    """Repeat the original full dig_step workload, stopping at the first OOM count."""
+    from .benchmark import report
+    counts, repeats = (1, 2, 3, 4, 6, 8), 3
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=True)
+    assert not (output/"benchmark.json").exists(), "Use a fresh benchmark folder"
+    config = load_config(config_path, overrides)
+    assert config["benchmark"]["dig_step"]
+    write_json(output/"config.json", config)
+    rows, failures = [], []
+
+    def save(complete=False, stop_reason=None):
+        result = report(output, rows, failures, complete=complete)
+        result.update(requested_world_counts=list(counts), requested_repeats=repeats, stop_reason=stop_reason)
+        write_json(output/"benchmark.json", result)
+        return result
+
+    save()
+    # Finish all repeats of a smaller count before trying a larger allocation.
+    for worlds in counts:
+        for repeat in range(repeats):
+            path = output/f"w{worlds:03d}_graph_r{repeat}.json"
+            code = (f"from newton_demo.earth_hole.benchmark import measure; measure({worlds}, True, {str(path)!r}, "
+                    f"{str(Path(config_path).resolve())!r}, {overrides!r})")
+            log_path = path.with_suffix(".log")
+            with log_path.open("w") as log:
+                status = subprocess.call([sys.executable, "-c", code], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
+            print(f"{path.name}: exit {status}", flush=True)
+            if status:
+                log_text = log_path.read_text().lower()
+                oom = any(marker in log_text for marker in
+                          ("out of memory", "cuda_error_out_of_memory", "cudaerrormemoryallocation"))
+                oom |= any("failed to allocate" in line and "'cuda:" in line for line in log_text.splitlines())
+                reason = "out_of_memory" if oom else "measurement_failed"
+                failures.append({"worlds": worlds, "repeat": repeat, "exit_code": status,
+                                 "reason": reason, "log": log_path.name})
+                result = save(stop_reason=reason)
+                if oom:
+                    return result
+                raise RuntimeError(f"Benchmark failed at {worlds} worlds; see {log_path}")
+            rows.append(json.loads(path.read_text()))
+            save()
+    return save(complete=True)
 
 
 def check_settled(config, output):
@@ -206,12 +254,16 @@ def check_floor(output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", choices=("settled", "floor-base", "floor-lowered", "floor"), required=True)
+    parser.add_argument("--check", choices=("settled", "floor-base", "floor-lowered", "floor", "world-count"), required=True)
     parser.add_argument("--config", type=Path, default=CONFIG)
     parser.add_argument("--override", type=json.loads)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
+    if args.check == "world-count":
+        result = world_count_benchmark(args.output, args.config, args.override)
+        print(json.dumps({key: result[key] for key in ("complete", "stop_reason", "table", "failures")}))
+        return
     config = load_config(args.config, args.override)
     if args.check == "settled":
         result = check_settled(config, args.output)

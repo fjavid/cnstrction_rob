@@ -19,7 +19,8 @@ from newton_demo.earth_hole.metrics import cylinder_fill, make_grid
 def test_case_overrides_and_partial_particle_report(tmp_path, case_set):
     original = load_config(CONFIG)
     nominal = load_config(CONFIG, case_overrides(NOMINAL))
-    assert nominal == merge(original, {"visualization": {"record_particles": False}})
+    assert nominal == merge(original, {"visualization": {"record_particles": False}, "simulation": {
+        "grid_spacing_m": .04, "particle_spacing_m": .0133333, "cells_per_world": 65536}})
     assert case_overrides(NOMINAL) == case_overrides(REPEAT)
     assert list(CASES) == [NOMINAL, REPEAT, "dt_2p5ms", "iterations_100", "grid_30mm",
                            "ppc_64", "seed_1", "seed_2", "graph_off", "refined_30mm"]

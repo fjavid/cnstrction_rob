@@ -78,6 +78,9 @@ def bed_cell_capacity(config):
 
 def case_overrides(name, case_set="default"):
     override = merge(NO_SNAPSHOTS, CASE_SETS[case_set][name][1])
+    if case_set == "default":
+        # Preserve the original 40 mm study cases after scene.json moves to 30 mm.
+        override = merge({"simulation": {"grid_spacing_m": .04, "particle_spacing_m": .0133333}}, override)
     config = load_config(CONFIG, override)
     return merge(override, {"simulation": {"cells_per_world": bed_cell_capacity(config)}})
 

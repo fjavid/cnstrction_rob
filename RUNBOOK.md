@@ -663,9 +663,13 @@ Postprocessing and saved-artifact validation commands are in the report.
 ## Second hole design: fixed bed and full-cycle benchmark (Batch 4)
 
 The fixed bed config is `configs/earth_hole_v2/scene.json`: 1.6 x 1.6 x 0.5 m,
-floor -0.24 m, nominal surface 0.26 m, 547,200 particles per world. The machine
-and blunt bucket stay fixed. The lip decision is separate. `PROGRESS.md` records
-the floor/bounds audit, the exact lattice and the resource arithmetic.
+floor -0.24 m, nominal surface 0.26 m. The original 40 mm benchmark used
+547,200 particles per world. The current 30 mm nominal uses 1,280,000.
+The machine and blunt bucket stay fixed. `PROGRESS.md` records the historical
+floor/bounds audit. For the pending world-count measurement, use
+`bed_grid30.sbatch` as documented under "30 mm nominal jobs before the freeze"
+below. The following commands document the original full bed job; do not reuse
+its populated `results/earth_hole_v2/bed` folder with the new config.
 
 ```bash
 sbatch scripts/narval/bed_benchmark.sbatch
@@ -748,11 +752,12 @@ With 2.5 times that total and 1200 s for tests/compilation, the estimate is
 10747.82 s, or 179.13 min. The request stays three hours. These are estimates.
 GPU memory is estimated at 8.11 GB for eight worlds. This is not a bound.
 
-CPU code-path checks use `python -O`, `simulation.device="cpu"`, 0.04 m
-particle spacing and 10 MPM iterations. Add this to the simulation commands:
+CPU code-path checks use `python -O`, `simulation.device="cpu"`, a 0.04 m
+grid and particle spacing, and 10 MPM iterations. Pin both spacings to retain
+the original coarse fixture after the nominal scene changes to 30 mm:
 
 ```bash
---override '{"simulation":{"device":"cpu","particle_spacing_m":0.04,"mpm_iterations":10}}'
+--override '{"simulation":{"device":"cpu","grid_spacing_m":0.04,"particle_spacing_m":0.04,"mpm_iterations":10}}'
 ```
 
 Use one world for the bed/floor, `--worlds 1,2 --repeats 1` for the benchmark,
@@ -957,15 +962,13 @@ EARTH_HOLE_EGL_DEVICE=${EARTH_HOLE_EGL_DEVICE:-0} PYTHONPATH=src python -m newto
   --run "$run" --output "$run/video" --record
 ```
 
-Use 115 wall seconds per cycle from the GPU episode, which ran 60 cycles
-between minutes 55 and 170, including choice and recording. The old bare
-benchmark's 77.3 s understates that work. With a 1.25 margin, estimates are
-2300 s shallow and 14375 s deep. Episode caps are 2400 and 14400 s.
-At 163 frames/cycle and `51/294 * 547200/243000` seconds/frame, video
-estimates are 1018.76 and 6367.23 s. Caps of 2400 and 13200 s exceed twice
-the estimates. Keep 4500 s for CPU tests and 600 s for report/margin.
-Totals are 9900 s (02:45:00) and 32700 s (09:05:00). Each job uses one A100,
-12 CPUs and 60 GB RAM. These revised caps still need a measured rerun.
+The current jobs use the measured 30 mm rate of about 161 wall seconds per
+cycle, retaining 20 shallow and 100 deep cycles. Episode caps are 4500 and
+20700 s; video caps are 6000 and 30000 s for the denser particle recording.
+Each keeps 4500 s for CPU tests and 600 s for reporting and margin. Allocation
+limits are 04:20:00 shallow and 15:30:00 deep on one A100, 12 CPUs and 60 GB
+host RAM. The derivation and expected GPU hours are under "30 mm nominal jobs
+before the freeze" below. These are estimates pending the new GPU runs.
 
 The load gate repair passed all 56 heuristic tests in 1029.46 s. Both new
 regressions fail against HEAD `c579a98`. All 64 first-study compatibility
@@ -1930,7 +1933,8 @@ for `default`, and keeps the same scratch symlink checks. Each task still runs
 one independent frozen stroke and a shallow episode with a 20-cycle cap,
 stopping on pass. All six cases use 27 particles per cell and 50 iterations.
 The rigid step remains 1.25 ms, including for `grid30_dt_2p5ms`, matching the
-original `dt_2p5ms` override. No existing config or freeze setting changes.
+original `dt_2p5ms` override. Both case sets explicitly retain their numerical
+settings when the nominal scene changes; selecting a set makes no freeze decision.
 
 | Index | Case | Grid mm | Coupling ms | Cells | Limit min | GPU h at 8 cycles | GPU h at 20 cycles |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -1961,3 +1965,88 @@ unqualified case and its reason, including missing or partial measurements.
 Job 12614390's `ppc_64` is explicitly listed for `bucket_wall_passage` in
 both stroke and episode. Reports can still be redirected with `--report-path`
 without writing to the case folders.
+
+### 30 mm nominal jobs before the freeze
+
+The second-study scene now sets a 30 mm MPM grid, 10 mm particles (27 per
+cell), and 131072 sparse cells per world. Its 160 x 160 x 50 lattice has
+1,280,000 particles, 2.33918 times the former 547,200. All configs extending
+this scene inherit those settings. Other numerical settings and the 20/100
+cycle budgets stay fixed. The `numerics_v2` default set explicitly pins its
+original 40 mm settings, including the exact 0.0133333 m particle spacing;
+its finer cases keep their own overrides. Full stroke and episode config
+resolution is identical before and after for all 10 default and 6 grid30
+cases. Historical results are not rerun. No world count or freeze is decided
+by this change.
+
+Submit these three independent jobs from the Narval checkout with its existing
+environment. Each reserves one A100, 12 CPUs and 60 GB host RAM:
+
+```bash
+sbatch scripts/narval/bed_grid30.sbatch       # 03:30:00
+sbatch scripts/narval/heuristic_shallow.sbatch # 04:20:00, tests and world-0 video on
+sbatch scripts/narval/heuristic_deep.sbatch    # 15:30:00, tests and world-0 video on
+```
+
+| Job | Expected episode/benchmark GPU h | Expected whole allocation GPU h | Allocation limit |
+| --- | ---: | ---: | --- |
+| World counts, 18 measurements | 2.52 | 2.52 | 03:30:00 |
+| Shallow, 8 cycles / all 20 | 0.36 / 0.89 | 1.65 / 2.69 | 04:20:00 |
+| Deep, 57 cycles / all 100 | 2.55 / 4.47 | 5.87 / 9.57 | 15:30:00 |
+
+Heuristic whole-allocation estimates include CPU tests while the GPU is reserved
+(3471 s measured previously) and video. Shallow's eight cycles were measured
+at 30 mm. Deep's 57 cycles are the old 40 mm result, a timing scenario rather
+than a prediction of the new stopping count. Video estimates retain 163 frames
+per cycle and scale the measured 51 s / 294 frames by 1280000/243000 particles.
+Recording and rendering costs at the new grid still need measurement.
+
+The original world-count job 12317451 ran its benchmark from 05:19:52 to
+06:24:25, or 3873 s, excluding its tests and floor cases. Its 18 rows total
+3409.24 s of dig wall time, 140.98 s setup and 190.96 s initial settling.
+The 40 mm table in `results/earth_hole_v2/bed/benchmark/benchmark.json`
+records 42-47 s per world-cycle from four worlds onward, indicating GPU
+saturation. Scale this workload by the particle ratio, `1280000 / 547200`,
+rounded to 2.339. The one-world heuristic per-cycle ratio does not capture
+the saturated cost. Expected benchmark time is `3873 * 2.339 = 9058.95` s,
+or 2.52 GPU h. With a 30% margin and 600 s allowance, the new limit rounds
+`3873 * 2.339 * 1.30 + 600 = 12376.63` s up to the next five minutes: 03:30:00.
+
+`bed_grid30.sbatch` runs only `bed --check world-count`: counts 1, 2, 3, 4,
+6 and 8, three fresh-process repeats each, finishing a smaller count before
+growing. It calls the existing `benchmark.measure` with the scene config,
+preserving the original full `dig_step` workload: approach, cut, curl, two
+one-second holds and removal. No heuristic, floor-depth cases or CPU tests
+run in this job. CUDA graphs are enabled and particle recording is disabled.
+
+Output lives at `$SCRATCH/earth_hole_v2/bed_grid30_<jobid>`, linked from
+`results/earth_hole_v2/bed_grid30_<jobid>`. The script uses the numerics job's
+symlink checks and refuses a results path pointing elsewhere. Use a new job
+folder for each run. Inspect:
+
+- `benchmark/benchmark.json`: table of median wall seconds per cycle per
+  world, stepping rates, peak Warp GPU pool GB per count, and failures.
+- `benchmark/wNNN_graph_rR.json` and `.log`: each measurement's config,
+  particles, setup/settling times, feasibility and physics checks.
+- `benchmark/config.json`, `benchmark.log`, `gpu.txt` and `exit_code.txt`.
+
+The table is saved after every measurement. CUDA allocation exhaustion records
+`stop_reason: out_of_memory`, the failed count/repeat and its log, then returns
+normally without trying larger counts. Earlier measurements survive and
+`complete` remains false; no count is selected from that partial sweep.
+Other measurement failures are saved and produce a nonzero exit. The existing
+selection rule still requires a complete sweep with captured graphs and every
+world feasible and physically valid. Even a selected count remains a benchmark
+recommendation for the later freeze.
+
+The heuristic scripts retain their commands and defaults, including shallow
+tests and world-0 video. At 161 s/cycle, shallow's full budget needs 3220 s;
+`20 * 161 * 1.25 + 300 = 4325` s rounds to a 4500 s episode cap. Deep job
+12588938 took 7001 s for 57 cycles at 40 mm. Scaling by 161/123 gives
+9163.91 s for 57 cycles, or 16077.04 s for 100. The conservative
+`100 * 161 * 1.25 + 300 = 20425` s rounds to a 20700 s episode cap, so the
+full unchanged budget fits. Estimated video times are 2978.82 s shallow and
+14894.10 s deep at full budgets; doubling and rounding gives 6000 and 30000 s
+caps. Adding 4500 s tests and 600 s reporting gives the allocation limits above.
+Heuristic outputs remain `results/earth_hole_v2/heuristic_shallow_<jobid>` and
+`results/earth_hole_v2/heuristic_deep_<jobid>`.

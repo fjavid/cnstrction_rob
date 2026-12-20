@@ -5500,3 +5500,60 @@ by 1.09 points and the episode by 0.48 points. The 30 mm grid is taken as
 converged for the study's pass rule and cycle count; energy per kg carries
 about 8 % numerical spread. Seed 1 passed at 1.999 %: the episode stops on the
 first cycle at or under 2 %, so final fills sit just under the line by design.
+
+### 30 mm nominal and jobs before the freeze, 2026-12-17
+
+The second-study scene now uses a 30 mm grid, 10 mm particles and 131072
+cells per world: 1,280,000 particles against 547,200 at 40 mm. Full stroke
+and episode resolution is unchanged for all 10 default and 6 grid30
+numerical cases. The default set explicitly preserves its 40 mm settings.
+`bed --check world-count` reuses the full-cycle benchmark for three repeats
+at 1, 2, 3, 4, 6 and 8 worlds, saving each count and stopping on CUDA OOM.
+`bed_grid30.sbatch` writes through a scratch symlink and requests 02:05:00;
+the scaled benchmark estimate is 1.41 GPU hours. Shallow/deep jobs now request
+04:20:00 and 15:30:00 with tests and video still on. Their episode caps fit
+the unchanged 20/100-cycle budgets at the measured 161 s/cycle rate.
+
+A 47,753-particle CPU dig on the new grid, with 30 mm particles and ten MPM
+iterations, is feasible, valid and settled. It removes 6.604653 kg, tracks
+within 6.934 mm and takes 1243.45 s. Only the CUDA assertion is bypassed.
+The old CPU fixtures explicitly retain their 40 mm grid: keeping 40 mm
+particles on a 30 mm grid under-sampled the bed and failed the heuristic's
+unchanged momentum check. Its corrected fixture passes and removes 5.44 kg.
+The benchmark's complete, OOM and non-OOM failure tests pass. Numerical case
+diffs are empty; shell syntax and whitespace checks pass. Full test results
+are recorded in the local handoff evidence once the integration run finishes.
+
+Commands, output files and cost derivations are in `RUNBOOK.md`. Evidence and
+the reviewer prompt are in scratch under `codex/b6_grid_switch/`. No remote
+job ran and no package was installed. GPU capacity, the deep cycle count and
+new video costs remain unmeasured. Nothing is frozen, staged, committed or
+pushed; historical results are untouched.
+
+### 30 mm job preparation resume, 2026-12-20
+
+The interrupted run's failure at test 70 was
+`test_cpu_episode_cli_writes_recomputable_cycle_and_report`: its saved config
+combined 40 mm particles with the new 30 mm grid and failed the unchanged
+`unaccounted_soil_momentum` check. The existing uncommitted fix already pins
+that coarse fixture to a 40 mm grid. Its separate JUnit rerun passed in
+883.206 s, removing 5.440000 kg with feasible, valid physics. The two numerical
+case tests and four benchmark success/failure cases also have passing saved
+JUnit results. No further source or test edit was needed. The RUNBOOK coarse
+CPU command now pins both spacings too.
+
+The orchestrator rebuilt the CPU environment (`~/.venvs/newton312`) and reran
+the four v2 test files: numerics and bed 16 passed (874 s), heuristic and
+early curl 93 passed (3,893 s). The world-count job's limit was raised from
+02:05:00 to 03:30:00 after review: a saturated GPU scales with particles
+(1,280,000 / 547,200 = 2.34), not with the one-world episode ratio.
+
+Dependency-free execution of the repository's pure configuration definitions
+rechecks all 32 stroke/episode configurations against the saved baseline:
+zero differences across 10 default and 6 grid30 cases. All seven v2 configs
+are checked; only the five scene descendants change the three requested
+numerical fields. Individual `bash -n` checks for all three jobs, Python source
+parsing and `git diff --check` pass. The completed 30 mm coarse dig evidence
+is retained, not rerun. The report, reviewer prompt and resumed validation
+ledger are under the same `codex/b6_grid_switch/` scratch folder.
+GPU capacity, deep cycle count and video timing remain unverified.

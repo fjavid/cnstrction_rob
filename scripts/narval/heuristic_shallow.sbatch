@@ -4,20 +4,19 @@
 # EARTH_HOLE_SKIP_TESTS=1 and EARTH_HOLE_SKIP_VIDEO=1. Both default off.
 # Scalar reporting always runs, before video, even after episode failure.
 # Narval CPU tests measured 3471 s; retain the 4500 s cap.
-# Deep GPU job 12358924: 60 cycles between minutes 55 and 170,
-# including recording and stroke choice: 115 wall seconds per cycle.
-# 16 * 115 * 1.25 = 2300 s; episode cap 2400 s includes setup.
-# Video on EGL device 0: 16 * 163 = 2608 frames.
-# 2608 * (51 s / 294 frames) * (547200 / 243000) = 1018.76 s.
-# 2x margin = 2037.51 s; rounded video cap 2400 s.
-# 4500 tests + 2400 episode + 2400 video + 600 report/margin
-# = 9900 s (02:45:00).
+# 30 mm job 12624038: 1291 s / 8 cycles, about 161 s/cycle.
+# 20 * 161 * 1.25 + 300 setup = 4325 s; round episode cap to 4500 s.
+# Video on EGL device 0: 20 * 163 = 3260 frames.
+# 3260 * (51 s / 294 frames) * (1280000 / 243000) = 2978.82 s.
+# 2x margin = 5957.64 s; rounded video cap 6000 s.
+# 4500 tests + 4500 episode + 6000 video + 600 report/margin
+# = 15600 s (04:20:00). Tests and world-0 video remain on by default.
 #SBATCH --job-name=earth-hole-shallow
 #SBATCH --account=def-mmehride_gpu
 #SBATCH --gpus-per-node=a100:1
 #SBATCH --cpus-per-task=12
 #SBATCH --mem=60G
-#SBATCH --time=02:45:00
+#SBATCH --time=04:20:00
 #SBATCH --output=earth_hole_shallow_%j.out
 set -uo pipefail
 cd "$SLURM_SUBMIT_DIR"
@@ -40,7 +39,7 @@ if [[ "${EARTH_HOLE_SKIP_TESTS:-0}" != 1 ]]; then
     -k "not gpu" 2>&1 | tee "$output/cpu_tests.log" || status=$?
 fi
 step "One persistent episode, no dumping"
-timeout 2400s python -m newton_demo.earth_hole.cylinder_episode \
+timeout 4500s python -m newton_demo.earth_hole.cylinder_episode \
   --config "${EARTH_HOLE_CONFIG:-configs/earth_hole_v2/heuristic_shallow.json}" --output "$output" \
   2>&1 | tee "$output/episode.log" || status=$?
 step "Report completed cycles, including a timed-out episode"
@@ -48,7 +47,7 @@ python -m newton_demo.earth_hole.cylinder_episode --report-only --output "$outpu
   2>&1 | tee "$output/report.log" || status=$?
 if [[ "${EARTH_HOLE_SKIP_VIDEO:-0}" != 1 ]]; then
   step "Video of world 0, saved dig and both holds"
-  EARTH_HOLE_EGL_DEVICE=${EARTH_HOLE_EGL_DEVICE:-0} timeout 2400s python -m newton_demo.earth_hole.cli replay --run "$output" \
+  EARTH_HOLE_EGL_DEVICE=${EARTH_HOLE_EGL_DEVICE:-0} timeout 6000s python -m newton_demo.earth_hole.cli replay --run "$output" \
     --output "$output/video" --record 2>&1 | tee "$output/video.log" || status=$?
 fi
 step "done (exit code $status)"

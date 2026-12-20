@@ -243,7 +243,8 @@ def coarse_episode(request, tmp_path_factory):
     exec(compile(source.replace(needle, "pass"), episode.__file__, "exec"), namespace)
     output = tmp_path_factory.mktemp(f"coarse_{int(request.param)}")
     config = load_config("configs/earth_hole_v2/heuristic_shallow.json", {
-        "simulation": {"device": "cpu", "particle_spacing_m": .04, "mpm_iterations": 10},
+        # The lowered trip threshold is calibrated to this coarse 40 mm fixture.
+        "simulation": {"device": "cpu", "grid_spacing_m": .04, "particle_spacing_m": .04, "mpm_iterations": 10},
         "episode": {"maximum_cycles": 2 if request.param == 260. else 1}, "visualization": {"record_particles": False},
         "motion": {"early_curl_stick_torque_nm": request.param}})
     with pytest.MonkeyPatch.context() as patch:

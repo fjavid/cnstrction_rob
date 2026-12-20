@@ -17,7 +17,7 @@
     "overdepth_m": null
   },
   "tolerances": {"cylinder_fill_fraction": 0.02},
-  "simulation": {"world_count": 1, "cells_per_world": 65536},
+  "simulation": {"world_count": 1, "grid_spacing_m": 0.03, "particle_spacing_m": 0.01, "cells_per_world": 131072},
   "visualization": {"record_particles": false},
   "benchmark": {"dig_step": true}
 }
