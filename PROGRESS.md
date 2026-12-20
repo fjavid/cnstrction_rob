@@ -5604,3 +5604,29 @@ per count, no failures:
 
 One A100 is nearly saturated by one 30 mm world. From 2 to 8 worlds the
 throughput changes by under 1 %, and each world adds about 2.2 GB.
+
+### Freeze and the deep check at the new centre, 2026-12-21
+
+The freeze is commit `5d09038`. `configs/earth_hole_v2/freeze.json` pins the
+bed, grid, lip range, blunt lip, heuristic constants, 8 study worlds and the
+per-hole cycle budgets (20, 20, 30, 56, 92 for the 0.3 m holes at 0.05 to
+0.25 m, 20 for 0.4 x 0.05 m, 114 for 0.4 x 0.25 m).
+`tests/test_earth_hole_v2_freeze.py` fails on drift. The planner penalty
+weight is set in the pilot. The deep job's caps now fit 114 cycles (18:40:00).
+
+Narval job 12858572 at `5d09038` ran the 0.4 x 0.25 m hole at its new centre
+[0.25, 0.0] m (swing radius 1.05 m), with no tests or video. The copy in
+`results/earth_hole_v2/heuristic_deep_12858572` was checked file by file.
+
+| Run | Cycles | Final fill | Removed kg | J per kg | Machine-side wall gap |
+|---|---:|---:|---:|---:|---:|
+| centre 0.1 m, job 12826045 | 42 | 1.64 % | 220.6 | 509 | 0 m (touches) |
+| centre 0.25 m, job 12858572 | 40 | 1.98 % | 215.1 | 548 | 0.14 m |
+
+The hole passed. Every cycle was feasible with valid physics, and no
+load-limit retry was needed. The cone spans x from -0.36 to 0.76 m, so the far
+wall at 1.1 m keeps 0.34 m. The arm reaches the full depth at the new centre,
+but reach is now the main source of rejections: 1,650 candidate strokes
+failed as "unreachable or near-singular", 467 on toggle and 320 on IK. Energy
+per kg is 8 % higher than at the old centre, close to the 8 % numerical spread
+measured at 30 mm. Batch 6 is complete.
