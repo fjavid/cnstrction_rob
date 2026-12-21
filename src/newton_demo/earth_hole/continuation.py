@@ -301,6 +301,7 @@ def validate_removed(config, output):
               "branch_unexpected_changes": info["unexpected"], "wall_seconds": time.perf_counter()-started,
               "comparison": "Exact restore in every world; exact branch copies; exact continuation of source world 0. "
                             "Destination-world trajectories can drift after the solver resets their warm starts."})
+    Path(output).mkdir(parents=True, exist_ok=True)
     write_json(Path(output)/"continuation_removed.json", result)
     return result
 

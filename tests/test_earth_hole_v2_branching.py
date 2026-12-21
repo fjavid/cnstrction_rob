@@ -37,7 +37,7 @@ def cpu_mpm(monkeypatch):
 
 
 def test_removed_soil_restore_and_branch_are_bit_identical_on_cpu(tmp_path, cpu_mpm):
-    result = validate_removed(coarse_config(), tmp_path)
+    result = validate_removed(coarse_config(), tmp_path/"continuation")
     assert result["passed"], result
     assert len(result["flag_arrays"]) == 3
     assert all(result["removed_particles_per_world"])
