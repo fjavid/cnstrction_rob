@@ -41,7 +41,7 @@ def test_removed_soil_restore_and_branch_are_bit_identical_on_cpu(tmp_path, cpu_
     assert result["passed"], result
     assert len(result["flag_arrays"]) == 3
     assert all(result["removed_particles_per_world"])
-    assert json.loads((tmp_path/"continuation_removed.json").read_text())["passed"]
+    assert json.loads((tmp_path/"continuation"/"continuation_removed.json").read_text())["passed"]
 
 
 def test_cem_freeze_and_explicit_weight(tmp_path):
