@@ -2072,3 +2072,70 @@ it did not simulate soil or verify full-depth reach. Inspect the new run's
 `summary.json` / `terrain` for machine-side wall contact and gap, plus its
 per-cycle feasibility, physics validity and terminal stop. This submission
 command was recorded, not run as part of the freeze.
+
+### Cylinder CEM pilot and removed-soil continuation
+
+`configs/earth_hole_v2/cem_shallow.json` inherits the frozen shallow scene:
+0.3 m diameter, 0.10 m depth, centre [0.1, 0], 8 worlds and 20 executed cycles.
+Its `search.cylinder_fill_penalty_weight` is 100, the user's provisional choice
+of 2026-12-21 for this Batch 7 development episode: one fill point is worth
+5000 J. The pilot sets the study value. The CEM entry point and job preflight
+refuse null; the inherited provisional 1.0 is never used. Energy is a quasi-static estimate, not measured consumption.
+
+Population is 8 (one candidate per study world). The first-study CEM settings
+retained from `configs/earth_hole/search_pilot.json` are 3 generations, 2 elites,
+minimum unit standard deviation 0.05 and horizon 2. Execute one, then replan;
+the last decision uses horizon 1. Candidate cycles use their own terrain and
+removed flags, the dump-free stroke, flow valves, early curl, and both removal
+holds. The score is estimated joules / 5000 plus the configured weight times
+cylinder fill. Failed plans cannot be selected. An infeasible executed cycle
+counts as a failure even if the episode continues and later clears the hole.
+
+```bash
+source ~/.venvs/newton312/env.sh
+PYTHONPATH=src ~/.venvs/newton312/bin/python -m pytest -q tests/test_earth_hole_v2_branching.py
+
+# GPU workstation or Narval allocation; continuation does not need a score weight.
+PYTHONPATH=src python -m newton_demo.earth_hole.cli validate --check continuation --cycle removed \
+  --config configs/earth_hole_v2/cem_shallow.json --output tmp/cem_continuation
+PYTHONPATH=src python -m newton_demo.earth_hole.cli compare --methods cem_mpc \
+  --config configs/earth_hole_v2/cem_shallow.json --seed 0 --output tmp/cem_shallow
+PYTHONPATH=src python -m newton_demo.earth_hole.cli compare --methods cem_mpc --report-only \
+  --config configs/earth_hole_v2/cem_shallow.json --output tmp/cem_shallow
+# Submit only when authorized; implementation does not submit this job.
+sbatch scripts/narval/cem_shallow.sbatch
+```
+
+The continuation case removes different bed particles in each world, saves,
+removes more, restores and branches. It checks all three flag arrays, parked
+positions, unchanged array addresses, and bit-identical continuation of the
+source world against its unbranched run. Restore is checked in every world.
+Destination worlds have exact copied particles and flags at the branch, but
+their later trajectories can drift because Newton resets their warm starts.
+The CPU test bypasses only the existing CUDA device assertion, retaining all
+numerical assertions; its coarse simulation does not qualify the study physics.
+The job runs the full-resolution GPU case before the episode and blocks CEM
+if it fails. The legacy continuation command without `--cycle removed` is unchanged.
+
+`cem_shallow.sbatch` links its results path to
+`$SCRATCH/earth_hole_v2/cem_shallow_<jobid>` and requests 44:25:00. At the measured
+90 s/world-cycle (benchmark 12816194), candidates cost
+`3*8*(19*2+1) = 936` world-cycles and execution costs `20*8 = 160`, including
+idle companion worlds. Total is `1096*90 = 98640 s` (27.4 h). A 25% margin and
+600 s setup give the 123900 s episode cap. The allocation also includes 9000 s
+tests, 1800 s continuation, 18600 s separately counted recording re-execution,
+6000 s video and 600 s scalar report/margin. These are timing estimates, not
+measurements of the new planner; stretched cycles and CPU reference building
+may cost more. `EARTH_HOLE_SKIP_TESTS=1` and `EARTH_HOLE_SKIP_VIDEO=1` are optional.
+Scalar reporting always precedes recording/video, including after a timeout.
+
+Inspect `continuation/continuation_removed.json`, `cem_mpc/summary.json`,
+`cem_mpc/decisions/*.json` (all candidates and the executed action),
+`cem_mpc/planning_ledger.json` and `exit_code.txt`. The ledger counts every
+simulated world-cycle, including held/rejected slots and execution companions;
+setup, stepping, metrics, save/load/branch and final-rest times are separate.
+After interruption the scalar report retains completed decisions and the latest
+completed simulation charge. Recording re-executes only committed actions with
+the original 8 worlds, saves dig and both holds, and compares their scalar
+results exactly before allowing video. Its compute is in
+`recorded/reexecution.json`, separate from planning compute.

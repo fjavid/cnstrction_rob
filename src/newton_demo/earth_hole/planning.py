@@ -18,6 +18,10 @@ The merit of a finished plan, lower is better, is the remaining required volume,
 over-excavation and the soil outside the spoil zone, each as a fraction of the required amount,
 plus `energy_weight` times the estimated pump energy over `horizon * energy_ref_j_per_cycle`.
 Energy is a quasi-static estimate, not measured consumption.
+
+Cylinder configs select `cylinder_planning`: dump-free cycles with removal in each
+candidate world and the configured energy-plus-cylinder-fill score. First-study
+configs retain the merit and full cycle above.
 """
 
 import hashlib
@@ -43,9 +47,12 @@ def unit_bounds(config, target):
     centre = np.asarray(target["footprint"]["center_xy_m"])-axis
     yaw, middle = float(np.arctan2(centre[1], centre[0])), float(np.hypot(*centre))
     half = .5*max(target["footprint"]["size_m"])
-    near = middle-half-target["top_margin_m"]+heuristic.PUSH_MARGIN_M
+    cylinder = "cylinder_fill_fraction" in config["tolerances"]
+    near = (middle-half-heuristic.CYLINDER_FLOOR_SWEEP_M if cylinder else
+            middle-half-target["top_margin_m"]+heuristic.PUSH_MARGIN_M)
+    span = float(np.arcsin(half/middle)) if cylinder else search["yaw_span_rad"]
     bottom = target["bottom_z_m"]
-    return np.array([[yaw-search["yaw_span_rad"], yaw+search["yaw_span_rad"]],
+    return np.array([[yaw-span, yaw+span],
                      [near, middle+half-heuristic.RUN_MIN_M],
                      [heuristic.RUN_MIN_M, heuristic.RUN_MAX_M],
                      [bottom+search["lip_above_bottom_m"][0], bottom+search["lip_above_bottom_m"][1]]])
@@ -58,6 +65,10 @@ def actions_of(unit, bounds):
 
 def screen(actions, config, surface):
     """Analytic check of every stroke on flat ground at the initial surface; raises AssertionError."""
+    if "cylinder_fill_fraction" in config["tolerances"]:
+        # Later strokes meet their own changed terrain. Screen them there,
+        # not against the untouched bed (which would exclude deep plans).
+        return
     for action in actions:
         motion.build(dig.cycle(config, action, surface), config)
 
@@ -74,21 +85,32 @@ class Planner:
 
     def __init__(self, config, output):
         from .metrics import evaluate_hole
+        self.cylinder = "cylinder_fill_fraction" in config["tolerances"]
+        if self.cylinder:
+            from .cylinder_planning import require_weight
+            require_weight(config)
         self.config, self.output = config, Path(output)
         self.output.mkdir(parents=True, exist_ok=True)
         self.worlds = config["simulation"]["world_count"]
         started = time.perf_counter()
         self.episode = Episode(config, config["motion"]["park_pose"], config["motion"]["maximum_cycle_s"])
         initial = self.episode.settle(config["simulation"]["settle_s"])
-        self.bed = initial["positions"][0]
+        self.bed = initial["positions"][0].copy()
         self.masses = np.full(len(self.bed), initial["mass"])
         self.saved, save_seconds = branching.save(self.episode)
-        self.hole, self.fields = evaluate_hole(self.bed, self.bed, self.masses, config)
+        if self.cylinder:
+            from .metrics import cylinder_fill
+            self.hole, self.fields = cylinder_fill(self.bed, self.bed, self.masses, config)
+            # All candidates originate from world 0's settled bed.
+            self.episode.removal_surface_z_m = np.full(self.worlds, self.hole["target"]["surface_z_m"])
+        else:
+            self.hole, self.fields = evaluate_hole(self.bed, self.bed, self.masses, config)
         self.target = self.hole["target"]
         self.settled_thickness = column_thickness(self.fields)
         # Every stroke cycle has the same phase durations, so a hold of that length lines up with them.
         middle = actions_of(np.full(len(dig.ACTION), .5), unit_bounds(config, self.target))[0]
-        duration = float(motion.build(dig.cycle(config, middle, self.target["surface_z_m"]), config)["times"][-1])
+        cycle = dig.cycle_without_dump if self.cylinder else dig.cycle
+        duration = float(motion.build(cycle(config, middle, self.target["surface_z_m"]), config)["times"][-1])
         park = config["motion"]["park_pose"]
         self.hold = motion.build([{"name": "hold", "duration_s": duration, "points": [park, park]}], config)
         self.ledger = {"setup_seconds": self.episode.setup_seconds, "settle_and_save_seconds": time.perf_counter()-started,
@@ -123,6 +145,9 @@ class Planner:
         cycle fails holds for the rest of the run; with `keep_going` (data collection) it keeps
         digging after a rejected stroke or an infeasible cycle, and stops only on invalid physics.
         """
+        if self.cylinder:
+            from .cylinder_planning import run_plans
+            return run_plans(self, plans, horizon, source, keep_going)
         assert len(plans) <= self.worlds
         given = len(plans)
         plans = list(plans)+[None]*(self.worlds-len(plans))
@@ -217,6 +242,9 @@ class Planner:
         """Restore the decision state, let it rest `final_settle_s` with the machine parked and measure world 0,
         as the heuristic episode ends (`simulate.simulate_heuristic`). Returns (hole, fields, p99 speed)."""
         from .metrics import evaluate_hole
+        if self.cylinder:
+            from .cylinder_planning import finish
+            return finish(self)
         self.restore(branch=False)
         started = time.perf_counter()
         held = self.episode.settle(self.config["episode"]["final_settle_s"])

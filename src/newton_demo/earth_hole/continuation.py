@@ -230,6 +230,81 @@ def validate_continuation(output):
     return result
 
 
+def validate_removed(config, output):
+    """Remove different soil in each world, then test restore and branch continuation.
+
+    Destination worlds are approximate physics copies after the solver reset.
+    Their copied particles/flags must be exact immediately; the continuing source
+    world must match the unbranched trajectory bit for bit, as in the legacy case.
+    """
+    from .removal import rest
+    assert config["simulation"]["world_count"] >= 2
+    started = time.perf_counter()
+    episode = Episode(config, config["motion"]["park_pose"], config["motion"]["maximum_cycle_s"])
+    episode.settle(config["simulation"]["settle_s"])
+    points = episode.particles()["positions"].copy()
+    # Different masks expose a missing branch copy, rather than all-active flags
+    # accidentally agreeing. Remove actual bed soil; parked positions travel too.
+    mask = np.zeros(points.shape[:2], dtype=bool)
+    for world in range(episode.worlds):
+        mask[world, world::episode.worlds+1] = True
+    episode.remove_particles(mask)
+    saved, _ = branching.save(episode)
+    flags = lambda: {key: value.numpy().reshape(episode.worlds, -1).copy()
+                     for key, value in branching.particle_flags(episode).items()}
+    initial_flags = flags()
+    pointers = {key: value.ptr for key, value in branching.particle_flags(episode).items()}
+    parked = episode.particles()["positions"].copy()
+
+    def continuation():
+        record, _ = rest(episode, config, [0.]*episode.worlds, seconds=.05)
+        result = {key: record[key].copy() for key in
+                  ("particles", "particle_velocities", "final_q", "final_qd", "body_poses")}
+        result["flags"] = flags()
+        return result
+
+    def exact(a, b, source_only=False):
+        pick = 0 if source_only else slice(None)
+        same = all(a[key][pick].tobytes() == b[key][pick].tobytes()
+                   for key in ("particles", "particle_velocities", "final_q", "final_qd"))
+        return (same and a["body_poses"][:, pick].tobytes() == b["body_poses"][:, pick].tobytes()
+                and all(a["flags"][key][pick].tobytes() == b["flags"][key][pick].tobytes() for key in a["flags"]))
+
+    baseline = continuation()
+    # A later candidate removes additional particles. Load must resurrect those,
+    # while leaving all particles removed at the decision state switched off.
+    episode.remove_particles(~mask)
+    branching.load(episode, saved)
+    restored_flags = flags()
+    restored = continuation()
+    branching.load(episode, saved)
+    info = branching.check_branch(episode)
+    copied_flags = flags()
+    copied_points = episode.particles()["positions"].copy()
+    branched = continuation()
+    checks = {
+        "removed_nonempty_soil_in_every_world": bool(mask.any(axis=1).all()),
+        "restored_all_three_flag_arrays": all(np.array_equal(initial_flags[k], restored_flags[k]) for k in initial_flags),
+        "restored_continuation_bit_identical_including_flags": exact(baseline, restored),
+        "branched_all_three_flag_arrays": all(np.array_equal(value, np.broadcast_to(initial_flags[k][0], value.shape))
+                                              for k, value in copied_flags.items()),
+        "branched_particles_bit_identical": all(copied_points[w].tobytes() == parked[0].tobytes() for w in range(episode.worlds)),
+        "branch_leaves_source_bit_identical_including_flags": exact(baseline, branched, True),
+        "removed_particles_stay_parked": np.array_equal(baseline["particles"][mask], parked[mask]),
+        "branch_changes_only_execution_state": not info["unexpected"],
+        "flag_array_addresses_unchanged": all(value.ptr == pointers[k] for k, value in branching.particle_flags(episode).items()),
+        "requested_graph_used": not (episode.device.is_cuda and config["simulation"]["cuda_graph"]) or episode.graph is not None,
+    }
+    result = finite_json({"passed": all(checks.values()), "checks": checks, "config": config,
+              "worlds": episode.worlds, "device": str(episode.device), "captured_graph_used": episode.graph is not None,
+              "removed_particles_per_world": mask.sum(axis=1).tolist(), "flag_arrays": list(initial_flags),
+              "branch_unexpected_changes": info["unexpected"], "wall_seconds": time.perf_counter()-started,
+              "comparison": "Exact restore in every world; exact branch copies; exact continuation of source world 0. "
+                            "Destination-world trajectories can drift after the solver resets their warm starts."})
+    write_json(Path(output)/"continuation_removed.json", result)
+    return result
+
+
 def plot_continuation(runs, path):
     import matplotlib
     matplotlib.use("Agg")

@@ -6,7 +6,8 @@ rigid states and controller buffers, MuJoCo-Warp's `Data` (including its warm st
 state with the solver's per-particle history (`mpm:` attributes), and the MPM solver's own
 persistent fields (`LastStepData`: stress and collider-impulse warm starts, previous collider
 poses, keyed impulses) and sparse-grid status. Model constants (`newton.Model`, MuJoCo-Warp's
-`Model`) are left out. The per-cycle logs are left out too: `run_cycle` clears them. So are arrays
+`Model`) are left out, except the three mutable soil particle flag arrays. The per-cycle logs
+are left out too: `run_cycle` clears them. So are arrays
 that do not own their memory: views into the MPM solver's pooled per-step temporaries.
 
 `save` and `load` copy every collected array, for all worlds. Whether that set is complete is
@@ -16,7 +17,7 @@ and joints (`tests/test_earth_hole_continuation.py`).
 `branch` copies one world's state into the other worlds. It copies only an explicit list of
 execution state (`BRANCHED`): the rigid states and joint controls, MuJoCo-Warp's `Data` (arrays with
 one row per world), the soil state with its per-particle history, the soil wrench, the proxy
-velocity and the passage monitor's memory. Within those, an array is copied block by block when its
+velocity, the passage monitor's memory and all three particle flag arrays. Within those, an array is copied block by block when its
 leading dimension is a per-world count. Nothing else is touched: index maps such as
 `SolverMuJoCo.mjc_body_to_newton` or the particle world labels, and per-body constants such as the
 gains, are laid out per body or per world too and must stay as they are (`check_branch` verifies
@@ -42,6 +43,15 @@ def _skipped():
     import mujoco_warp
     import newton
     return (newton.Model, newton.ModelBuilder, mujoco_warp.Model, wp.Device, wp.Kernel, wp.Function, wp.Graph, type)
+
+
+def particle_flags(episode):
+    """The model flags and both Newton 1.8.0 solver copies; all are mutable state."""
+    if getattr(episode, "mpm", None) is None:
+        return {}
+    return {"soil_model.particle_flags": episode.soil_model.particle_flags,
+            "mpm._mpm_model.particle_flags": episode.mpm._mpm_model.particle_flags,
+            "mpm._mpm_model.material_particle_flags": episode.mpm._mpm_model.material_particle_flags}
 
 
 def episode_arrays(episode):
@@ -80,6 +90,13 @@ def episode_arrays(episode):
     for key, value in vars(episode).items():
         if key not in LOGS:
             visit(value, key, 0)
+    # Models otherwise contain constants and are skipped. Removal changes these
+    # three arrays in place, including the one on newton.Model itself.
+    collected = {id(value) for value in found.values()}
+    for path, array in particle_flags(episode).items():
+        if id(array) not in collected:
+            found[path] = array
+            collected.add(id(array))
     return found
 
 
@@ -112,6 +129,7 @@ def branched_arrays(episode):
     if episode.mpm is not None:
         roots.update({"soil_state": episode.soil_state, "proxy_velocity": episode.proxy_velocity,
                       "passage_last": episode.passage_last})
+        roots.update(particle_flags(episode))
     counts = per_world_counts(episode)
     found, seen = {}, set()
     for root, obj in roots.items():

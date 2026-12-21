@@ -15,7 +15,7 @@ def main():
     parser.add_argument("--stage", choices=["reproduce", "variability", "repair", "sweep", "scenes", "leak", "geometry", "depth", "qualify", "watertight"])
     parser.add_argument("--config", type=Path)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--cycle", help="Comma-separated cycle names from the configuration; default all")
+    parser.add_argument("--cycle", help="Comma-separated cycle names; validate --check continuation: removed runs the removal case")
     parser.add_argument("--method", choices=["cycles", "heuristic"], default="cycles", help="simulate: run the configured cycles, or dig the target with the stroke heuristic")
     parser.add_argument("--methods", default="heuristic,cem_open", help="compare: comma-separated methods")
     parser.add_argument("--seed", type=int, default=0, help="compare: search seed (the scene seed is simulation.seed); collect: action seed; train: split and initialization seed")
@@ -71,6 +71,12 @@ def main():
         print(json.dumps({key: result[key] for key in ("complete", "planned_episodes", "episodes_with_result", "summary")}, indent=2))
         return
     if args.command == "reexecute":
+        if args.run is not None and (args.run/"episode.json").exists() and (args.run/"decisions").exists():
+            from .cylinder_planning import reexecute
+            assert args.override is None, "Cylinder recording re-execution uses the original settings"
+            result = reexecute(args.run, args.output)
+            print(json.dumps(result, indent=2))
+            sys.exit(0 if result["identical"] else 1)
         from .mpc import reexecute
         assert args.run is not None, "reexecute requires --run (an episode folder with mpc.json)"
         result = reexecute(args.run, args.output, args.override)
@@ -96,6 +102,13 @@ def main():
         print(json.dumps({key: result[key] for key in ("transitions", "worlds")}, indent=2))
         return
     if args.command == "compare":
+        if "cylinder_fill_fraction" in config["tolerances"]:
+            from .cylinder_planning import report, run_episode
+            assert args.methods == "cem_mpc", "Cylinder comparison currently supports --methods cem_mpc"
+            result = report(args.output/"cem_mpc") if args.report_only else run_episode(config, args.output/"cem_mpc", args.seed)
+            print(json.dumps({key: result[key] for key in ("stop_reason", "executed_cycles", "task_success",
+                             "estimated_energy_per_kg_removed_j", "ledger")}, indent=2))
+            sys.exit(0 if result["feasible"] and result["valid_physics"] else 1)
         from .planning import compare
         methods = args.methods.split(",")
         episodes = {"heuristic_episode": "heuristic", "cem_mpc": "cem_mpc", "surrogate_mpc": "surrogate_mpc"}
@@ -153,8 +166,8 @@ def main():
         from .soils import validate_soils
         result = validate_soils(args.output)
     elif args.check == "continuation":
-        from .continuation import validate_continuation
-        result = validate_continuation(args.output)
+        from .continuation import validate_continuation, validate_removed
+        result = validate_removed(config, args.output) if args.cycle == "removed" else validate_continuation(args.output)
     elif args.check == "episodes":
         from .pilot_report import episodes
         result = episodes(args.output)
