@@ -328,7 +328,7 @@ Review focus: nothing is frozen from a result it will later be tested on.
 
 ### Batch 7: planners that branch with removed soil, and Newton CEM under the new score
 
-Status: not started. Depends on Batches 4 and 6.
+Status: done 2026-12-22. Continuation with removed soil passed; CEM job 12897406 ran 20 feasible, valid cycles to 4.84 % (fail); replay 13003143 identical. See PROGRESS.
 
 Scope: candidate plans that start from a saved state after soil was removed, and Newton CEM with
 replanning every cycle on the new rule.

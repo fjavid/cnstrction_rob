@@ -5630,3 +5630,40 @@ but reach is now the main source of rejections: 1,650 candidate strokes
 failed as "unreachable or near-singular", 467 on toggle and 320 on IK. Energy
 per kg is 8 % higher than at the old centre, close to the 8 % numerical spread
 measured at 30 mm. Batch 6 is complete.
+
+### Branching with removed soil and the first CEM episode, 2026-12-22
+
+Batch 7 code is commits `84f7e68`, `ebaa5b0` and `bd69eeb`. `branching.save`,
+`load` and `branch` now carry all three particle flag arrays. The GPU
+continuation check that removes soil and then branches passed
+(`continuation_removed.json`): the source world matches the unbranched run bit
+for bit, and the destination worlds are exact at the branch point. After that
+the destinations drift, because their warm-start buffers reset, as in the
+first study.
+
+The first CEM submission, job 12897000, crashed after 5 minutes because the
+continuation output folder did not exist. `ebaa5b0` and `bd69eeb` fixed it.
+
+Narval job 12897406 ran Newton CEM (population 8, 3 generations, horizon 2,
+execute 1, penalty weight 100, provisional) on the 0.3 x 0.10 m hole. The copy
+in `results/earth_hole_v2/cem_shallow_12897406` was checked file by file.
+
+| Run | Cycles | Final fill | Removed kg | Pump energy J | J per kg | Result |
+|---|---:|---:|---:|---:|---:|---|
+| heuristic, job 12816196 | 8 | 1.75 % | 45.5 | 19,540 | 429 | pass |
+| CEM, job 12897406 | 20 (budget) | 4.84 % | 24.4 | 40,764 | 1,669 | fail |
+
+All 20 executed cycles were feasible with valid physics. Compute is counted in
+`planning_ledger.json`: 1,096 world-cycles (936 candidate, 160 executed),
+96,774 s of cycle wall time, 100,419 s end to end. CEM took 5.4 kg in its
+first cycle, then mostly 0.1 to 2 kg a cycle. From cycle 13 on, fill moved
+between 8.6 % and 4.8 %, and it rose on cycles 18 and 19. Either the weight
+of 100 or the search of 8 candidates over 3 generations is too weak, or both.
+The pilot has to settle that before the study.
+
+The replay in the same job ran out of GPU memory: `Planner.commit` kept the
+old 7.3 GB checkpoint while cloning the new one. `5f6ddb5` frees it first. The
+replay-only job 13003143 (`scripts/narval/cem_replay.sbatch`,
+`results/earth_hole_v2/cem_replay_13003143`) reproduced all 20 cycles exactly
+(fill, removed mass and energy differences all 0) at a GPU peak of 25.2 GB,
+and rendered the video. Batch 7 is complete.
