@@ -272,6 +272,7 @@ def reexecute(run, output):
                        f"Cylinder CEM, cycle {index+1}, {key}",
                        extra={"statics": np.array(planner.episode.statics), "initial_particles": planner.bed})
     result = {"identical": all(value == 0 for row in differences for value in row.values()),
-              "cycle_differences": differences, "ledger": planner.ledger, "source": str(run)}
+              "cycle_differences": differences, "ledger": planner.ledger, "source": str(run),
+              "pool_high_bytes": planning.pool_high(planner)}
     write_json(output/"reexecution.json", finite_json(result))
     return result

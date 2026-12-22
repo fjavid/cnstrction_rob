@@ -3,6 +3,7 @@
 import json
 import inspect
 import textwrap
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -64,6 +65,101 @@ def test_cem_freeze_and_explicit_weight(tmp_path):
     bounds = planning.unit_bounds(config, target)
     np.testing.assert_allclose(bounds[3], [.12, .25])
     assert bounds[0, 0] == pytest.approx(-np.arcsin(.15/.9))
+
+
+def test_reexecute_keeps_worlds_and_particle_fps(tmp_path, monkeypatch):
+    from newton_demo.earth_hole import episode, simulate
+    config = load_config("configs/earth_hole_v2/cem_shallow.json")
+    assert config["search"]["horizon_cycles"] == 2
+    assert config["visualization"]["particle_fps"] == 15
+    run, output = tmp_path/"source", tmp_path/"recorded"
+    run.mkdir()
+    output.mkdir()
+    saved_config = json.dumps(config)
+    (run/"config.json").write_text(saved_config)
+    expected = {"cylinder_fill_fraction": .25, "removed_mass_kg": 2., "estimated_pump_energy_j": 100.}
+    decisions = [{"executed_action": {"yaw_rad": yaw}, "executed": expected} for yaw in (0., .1)]
+    (run/"summary.json").write_text(json.dumps({"decisions": [*decisions, {"executed": None}]}))
+
+    # Exercise the real allocation sizes without allocating the study's GPU arrays.
+    particles = 160*160*50
+    soil = SimpleNamespace(particle_count=8*particles, particle_q=None)
+    monkeypatch.setattr(episode, "make_soil", lambda *args: (soil, None, None, particles, None, None))
+    monkeypatch.setattr(episode.wp, "zeros", lambda shape, **kw: SimpleNamespace(shape=shape, dtype=kw["dtype"]))
+    monkeypatch.setattr(episode.wp, "zeros_like", lambda *args: None)
+    monkeypatch.setattr(episode.wp, "clone", lambda *args: None)
+    monkeypatch.setattr(episode.wp, "array", lambda *args, **kw: None)
+
+    def buffers(cfg):
+        value = SimpleNamespace(config=cfg, device=SimpleNamespace(is_cuda=True), worlds=8,
+            model=SimpleNamespace(body_count=32), rigid=None, state0=SimpleNamespace(body_qd=None), statics=[],
+            maximum_couplings=round(cfg["motion"]["maximum_cycle_s"]/cfg["simulation"]["coupling_dt_s"]))
+        episode.Episode.make_soil_buffers(value)
+        return value
+
+    calls, recordings = [], []
+    pool_high_bytes = 123_456_789
+
+    class Stub:
+        def __init__(self, cfg, folder):
+            assert folder == output
+            assert cfg == {**config, "visualization": {**config["visualization"], "record_particles": True}}
+            self.episode = buffers(cfg)
+            assert self.episode.snapshot_stride == 13
+            assert self.episode.snapshots.shape == (370, particles)
+            assert self.episode.snapshots.dtype is episode.wp.vec3
+            assert np.prod(self.episode.snapshots.shape)*12 == 5_683_200_000
+            self.bed, self.ledger = np.zeros((1, 3)), {"world_cycles": 0}
+
+        def commit(self, action):
+            calls.append(action)
+            self.ledger["world_cycles"] += 8
+            self.last = {"references": [None], "movements": [{"dig": None, "rests": [None, None]}],
+                         "records": {"hold_references": [None], "dig": None, "rest_before": None, "rest_after": None}}
+            return expected
+
+    monkeypatch.setattr(planning, "Planner", Stub)
+    monkeypatch.setattr(planning, "pool_high", lambda planner: pool_high_bytes)
+    monkeypatch.setattr(simulate, "save_cycle", lambda folder, name, *args, **kw: recordings.append((folder, name)))
+    result = cylinder_planning.reexecute(run, output)
+    assert result["identical"] and result["ledger"]["world_cycles"] == 16
+    assert result["pool_high_bytes"] == pool_high_bytes
+    assert calls == [decision["executed_action"] for decision in decisions]
+    assert recordings == [(output, f"cycle_{cycle:03d}_{step}_{key}") for cycle in (1, 2)
+                          for step, key in enumerate(("dig", "rest_before", "rest_after"))]
+    saved_result = json.loads((output/"reexecution.json").read_text())
+    assert saved_result["identical"] and saved_result["pool_high_bytes"] == pool_high_bytes
+    assert (run/"config.json").read_text() == saved_config
+    assert {path.name for path in run.iterdir()} == {"config.json", "summary.json"}
+
+
+def test_commit_releases_old_snapshot_before_saving(monkeypatch):
+    planner = planning.Planner.__new__(planning.Planner)
+    planner.saved = object()
+    planner.episode = object()
+    planner.ledger = {"save_seconds": 2.}
+    planner.last = {"fields": [object()], "holes": [object()]}
+    planner.masks = {0: object()}
+    action, row, snapshot = {"yaw_rad": .1}, {"removed_mass_kg": 2.}, object()
+
+    def run(plans, horizon, source):
+        assert planner.saved is not None
+        assert plans == [[action]] and horizon == 1 and source == "execute"
+        return [row]
+
+    def save(episode):
+        assert planner.saved is None
+        assert episode is planner.episode
+        return snapshot, .5
+
+    monkeypatch.setattr(planner, "run", run)
+    monkeypatch.setattr(branching, "save", save)
+    assert planner.commit(action) is row
+    assert planner.saved is snapshot
+    assert planner.ledger["save_seconds"] == 2.5
+    assert planner.fields is planner.last["fields"][0]
+    assert planner.hole is planner.last["holes"][0]
+    assert planner.carried is planner.masks[0]
 
 
 def test_cylinder_stroke_uses_current_yaw_and_only_approach_cut_curl():

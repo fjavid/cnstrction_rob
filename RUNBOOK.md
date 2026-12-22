@@ -2139,3 +2139,23 @@ completed simulation charge. Recording re-executes only committed actions with
 the original 8 worlds, saves dig and both holds, and compares their scalar
 results exactly before allowing video. Its compute is in
 `recorded/reexecution.json`, separate from planning compute.
+
+### Replay an existing cylinder CEM run on Narval
+
+From the Narval checkout, run:
+`sbatch scripts/narval/cem_replay.sbatch /scratch/fjavid/earth_hole_v2/cem_shallow_12897406`.
+This uses the same venv and GPU account as `cem_shallow.sbatch`, reads the existing
+`cem_mpc/`, and writes `recorded/`, `video/` and logs under a fresh
+`$SCRATCH/earth_hole_v2/cem_replay_<jobid>/`. The 7-hour allocation covers
+18600 s re-execution, 6000 s video and 600 s margin. Video runs only after the
+exact scalar comparison passes. Re-execution keeps all eight worlds, the
+24 s cycle capacity and the configured 15 fps particle recording (370 frames).
+`Planner.commit` already executes horizon one; the search config is unchanged.
+
+Job 12897406 ran out of GPU memory in `Planner.commit` while saving a new
+checkpoint: two 7.31 GB checkpoints coexisted alongside the 5.68 GB recording
+buffer. The fix drops the old checkpoint before saving the new one, after
+`run()` has restored from it. Physics and RNG are unchanged. The corrected
+peak has not been measured yet; `recorded/reexecution.json` now records
+`pool_high_bytes`, Warp's measured GPU pool high-water mark. Full-resolution
+GPU validation is still required. The source run and planning outputs are unchanged.

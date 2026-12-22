@@ -233,6 +233,8 @@ class Planner:
         worlds hold; their state is overwritten by the next branch.
         """
         row, = self.run([[action]], horizon=1, source="execute")
+        # The old checkpoint is dead once run() restored from it; keeping it doubled checkpoint peak memory (2 x 7.31 GB).
+        self.saved = None
         self.saved, seconds = branching.save(self.episode)
         self.ledger["save_seconds"] += seconds
         self.fields, self.hole, self.carried = self.last["fields"][0], self.last["holes"][0], self.masks[0]
