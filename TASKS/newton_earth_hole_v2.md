@@ -353,28 +353,40 @@ The CEM episode runs with every executed cycle feasible and valid, and its compu
 
 Review focus: a restored state has the right particles switched off in all three arrays.
 
+### Reduced plan, user decision 2026-12-23
+
+The user wants the study finished in about a week, and the question is the learned model, not
+Newton CEM. Batches 8 to 11 below replace the earlier versions. Changes: holes 0.05, 0.10 and
+0.15 m deep only (diameter 0.3 m); about 1,000 transitions from the noisy heuristic and random
+actions, with no CEM source; no new CEM runs. The finished CEM episode (job 12897406, 0.10 m hole,
+20 cycles, 4.84 %, about 28 GPU-hours) is the single reference for planning in the full simulator.
+The report states what was dropped: the 0.20 and 0.25 m holes, the 0.4 m holes, a tuned CEM and
+CEM on more than one hole.
+
 ### Batch 8: data collection
 
 Status: not started. Depends on Batch 7.
 
-Scope: about 1,500 transitions on the new bed with the adopted bucket.
+Scope: about 1,000 transitions on the frozen bed, on the 0.05, 0.10 and 0.15 m holes.
 
 Implementation steps:
 
-1. A transition holds the height image before and after one cycle (80 by 80 cells at 20 mm, as the
-   change from the settled bed), the action, estimated energy, three peak torques, removed mass,
-   feasibility and validity, the scene seed, the episode and the cycle index.
-2. Sources: the heuristic with noise, random actions inside the search box, and planner-driven
-   episodes from Batch 7's CEM, including its candidate cycles. Hole sizes are drawn across the
-   range so the terrains differ.
-3. A 100-transition pilot first, to measure seconds per transition. Then the full collection as a
-   Narval job array.
+1. Cylinder-mode collection. `cylinder_planning.run_plans` records one transition per world and
+   cycle, as the first study's `Planner.run` does: the height image before and after (80 by 80
+   cells at 20 mm, as change from the settled bed), the action, estimated energy, three peak
+   torques, removed mass, cylinder fill before and after, feasibility and validity, scene seed,
+   hole, run, world and cycle index.
+2. Sources: half the worlds run the cylinder heuristic with noise on its action, half run uniform
+   random actions inside the search box. A world keeps digging after a rejected or infeasible
+   cycle and stops only on invalid physics, so late cycle indices are represented.
+3. A 100-transition pilot first (one hole, 8 worlds), to measure seconds per transition. Then a
+   Narval job array, one task per hole and seed, 8 worlds and 20 cycles each.
 
-Validation: a CPU test that a saved transition reloads to the same arrays. A check script counts
-valid transitions per source and per cycle index.
+Validation: a CPU test that a saved transition reloads to the same arrays, and a check script that
+counts valid transitions per source, hole and cycle index.
 
-Acceptance criteria: at least 1,500 valid transitions, split by trajectory into train, validation
-and test. A cost table in A100 hours against the 21 hours planned.
+Acceptance criteria: at least 1,000 valid transitions, split by trajectory (run and world) into
+train, validation and test. A cost table in A100 hours.
 
 Review focus: no trajectory is in two splits, and late cycle indices are represented.
 
@@ -399,54 +411,56 @@ Validation: a CPU test that trains a tiny model on synthetic transitions and red
 Training runs on one Narval GPU.
 
 Acceptance criteria: the model beats both references on held-out trajectories at every cycle
-index. If it does not, the batch records that, and the user decides whether planning with it goes
-ahead.
+index. If it does not, the batch records that and the study stops there; the report says the
+model was not accurate enough and where it failed.
 
 Review focus: the split, and that the references are scored on the same cells.
 
-### Batch 10: three planners on one hole
+### Batch 10: the learned-model planner, with a pilot
 
-Status: not started. Depends on Batches 7 and 9.
+Status: not started. Depends on Batch 9.
 
-Scope: the learned-model planner under the new score, and one pilot episode per method.
+Scope: the learned-model planner under the cylinder score, and one pilot episode.
 
 Implementation steps:
 
 1. The planner searches actions on the model. Its score is predicted energy plus the penalty on the
    fill share, computed from the predicted height image with Batch 3's function in a differentiable
    form. A shortlist is verified in Newton before a cycle is executed, as in the first study.
-2. Run the heuristic, Newton CEM and the learned model on the 0.3 m by 0.10 m hole, one scene.
+2. One pilot episode on the 0.3 m by 0.10 m hole, the same scene as CEM job 12897406 and heuristic
+   job 12816196.
 3. Gate from the spec: the model is used in the study only if it ranks verified shortlists better
-   than chance in these episodes.
-4. Freeze the study's manifest: scenes per hole, plans per decision and horizons.
+   than chance in the pilot.
+4. Freeze the manifest: 3 holes, 3 scenes per hole, heuristic and learned model; shortlist size.
 
-Validation: Narval jobs, one per episode, with videos.
+Validation: one Narval job with video.
 
-Acceptance criteria: three complete episodes with all compute counted, the gate's result, and a
-frozen manifest.
+Acceptance criteria: a complete pilot episode with all compute counted (model search and Newton
+verification), the gate's result, and a frozen manifest.
 
-Review focus: equal budgets across methods, and that verification compute is charged to the model.
+Review focus: verification compute is charged to the model.
 
-### Batch 11: frozen study and report
+### Batch 11: study and report
 
 Status: not started. Depends on Batch 10.
 
-Scope: the study and its report.
+Scope: the reduced study and its report.
 
 Implementation steps:
 
-1. Run the manifest. All three methods on depths 0.05, 0.10 and 0.15 m. The heuristic and the
-   learned model only on depths 0.20 and 0.25 m.
-2. Re-execute at the refined numerical setting, as the first study did.
-3. `earth_hole_v2_report.md`: pass rate by the cylinder-fit rule, energy per kg removed across all
-   episodes, total compute per method, the model's prediction error by cycle index, and the
-   sensitivity table of Batch 6.
+1. Run the manifest: the heuristic and the learned model on the 0.05, 0.10 and 0.15 m holes, 3
+   scenes each, one Narval job per episode.
+2. `earth_hole_v2_report.md`: the model's prediction error by cycle index against both references;
+   pass rate by the cylinder-fit rule, final fill, energy per kg removed and GPU-hours per method
+   and hole; CEM job 12897406 as the full-simulator reference on the 0.10 m hole; the sensitivity
+   table of Batch 6; the list of what was dropped.
 
-Validation: the study's ledger accounts for every case. The artifact check of the first study is
-reused for the new results folder.
+Validation: the study's ledger accounts for every case. The first study's artifact check is reused
+for the new results folder.
 
 Acceptance criteria: every case in the manifest has a result or a recorded failure, and the report
-states plainly whether the learned model reached the task with less compute than Newton CEM.
+states plainly whether the learned model reached the task, and with how much compute against the
+CEM reference.
 
 Review focus: claims against the sensitivity table, and nothing compared number for number with
 the first study.
