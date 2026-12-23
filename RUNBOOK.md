@@ -2159,3 +2159,82 @@ buffer. The fix drops the old checkpoint before saving the new one, after
 peak has not been measured yet; `recorded/reexecution.json` now records
 `pool_high_bytes`, Warp's measured GPU pool high-water mark. Full-resolution
 GPU validation is still required. The source run and planning outputs are unchanged.
+
+### Cylinder transition collection (reduced second study)
+
+From the Narval checkout, submit the pilot, inspect its counts and timing, then
+submit the array on the same tested code:
+
+```bash
+sbatch scripts/narval/collect_pilot.sbatch
+sbatch scripts/narval/collect_array.sbatch
+```
+
+The pilot uses the 0.3 x 0.10 m hole and scene/action seed 100. Array tasks
+0–5 use depths 0.05, 0.05, 0.10, 0.10, 0.15 and 0.15 m with seeds 101 to
+106; task 6 adds seed 107 at 0.10 m. Each task has its own scene and action seed. Each runs 8 worlds for 20 collection cycles: four
+independent cylinder heuristics with Gaussian action noise (standard deviation
+0.15 of each search range, clipped to its bounds), four uniform random
+policies. Rejections and infeasibility continue; invalid physics stops that
+world. Held rejections use removal's resting-bucket exception for the momentum
+ratio (zero moving-body impulse); the raw check remains in the cycle ledger.
+The frozen episode budgets remain 20/20/30; collection uses its own
+20-cycle horizon. No CEM source is used.
+
+Outputs go directly to `$SCRATCH/earth_hole_v2/collect_pilot_<jobid>/` and
+`collect_<arrayid>_<task>_<hole>_s<seed>/`. Inspect `data/collection.json`
+(elapsed seconds per recorded transition, full compute ledger, per-world
+cycles and source hashes), `data/transitions.npz`, `check/collection_check.json`
+and the logs. Transitions are saved after every completed cycle. CPU tests run
+first in the pilot only. Particle recording is off.
+
+At the benchmark 12816194 rate of about 90 s/world-cycle, one 8-world cycle
+takes 12 minutes. Each 160-transition job costs about 4 A100 hours, or 5 hours
+with the 1.25 margin. The pilot requests 07:50:00 (9000 s CPU tests, 18600 s
+collection including setup, 600 s check/margin); each array task requests
+05:20:00. Seven array tasks cost about 28 A100 hours before margin; with the
+pilot, 32 hours, or 40 hours with margin. Total requested allocation including
+tests/setup/checks is 45 h 10 min. These are estimates; stretched cycles and
+heuristic reference building may change the pilot's measured rate.
+
+There are 1120 attempted transitions in the array and 160 in the pilot.
+Rejected holds and invalid runs can reduce the usable count; 1000 valid action
+transitions are an acceptance target, not guaranteed by the job dimensions.
+Check all files together (repeat `--dataset` for every file):
+
+```bash
+PYTHONPATH=src python -m newton_demo.earth_hole.cli validate --check collection \
+  --dataset "$SCRATCH/earth_hole_v2/collect_pilot_<jobid>/data/transitions.npz" \
+  --dataset "$SCRATCH/earth_hole_v2/collect_<arrayid>_0_d05_s101/data/transitions.npz" \
+  --output tmp/collection_check
+```
+
+The check prints valid action counts per source, depth and zero-based cycle
+index, plus valid-physics and held counts. Here a valid action transition has
+valid physics, an executed (not held) action, and finite action parameters;
+infeasible executions remain useful negative feasibility examples. It reports
+whether the 1000-transition target was met. Splits use whole `(file, run,
+world)` trajectories, shuffled with `--seed` (default 0), at 70/15/15 with
+integer rounding, and assert disjointness and complete coverage. The split
+manifest is also written when `--output` is given. Use the combined manifest
+for training, rather than combining the individual jobs' split manifests.
+
+The cylinder NPZ reuses the first study's absolute `surface_before/after` and
+mass-equivalent `thickness_before/after` maps. New `height_before/after` maps
+are supported-surface height minus the settled bed's supported surface, in
+metres, without pooling or smoothing. All six maps have shape `(N, 80, 80)`,
+axes `(transition, x, y)`, at 20 mm spacing over x=[-0.5, 1.1], y=[-0.8, 0.8].
+This measurement grid is independent of the frozen 30 mm MPM grid.
+`action` has shape `(N, 5)`: yaw radians, end radius, run length, bottom height,
+and terrain-derived entry top height (the last four in metres). A rejected
+action retains its four requested parameters with a NaN entry top; no chosen
+action is five NaNs. `held` distinguishes holds from executed actions.
+
+`labels` has shape `(N, 9)`, with `label_names`: estimated pump energy J, peak
+boom/stick/bucket torques Nm, removed mass kg for this cycle, cylinder fill
+before/after, feasibility and valid physics. Energy and torques include both
+removal holds; energy is a quasi-static estimate, not measured consumption.
+`source`, `run`, `world`, `cycle`, `held`, `scene_seed`, `hole_depth_m` each have
+shape `(N,)`. File metadata are `grid_lo` `(3,)`, `grid_spacing` scalar,
+`settled_surface` and `settled_thickness` `(80,80)`, and scalar `energy_kind`.
+The first study keeps its original transition fields and labels.

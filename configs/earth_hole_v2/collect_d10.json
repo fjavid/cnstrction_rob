@@ -1,0 +1,9 @@
+{
+  "extends": "cem_shallow.json",
+  "note": "Collection: 0.3 m diameter, 0.10 m depth at frozen centre [0.1, 0], 8 worlds, 20 collection cycles per restored-bed run. Four independent cylinder heuristics with Gaussian noise std 0.15 of each action range, clipped to the search box; four uniform random policies. Continue after rejections and infeasibility; stop a world only on invalid physics. Frozen 20-cycle episode budget. Inherited CEM penalty is only a diagnostic merit; no CEM actions are collected. Energy is a quasi-static estimate, not measured consumption.",
+  "target": {"depth_m": 0.10, "footprint": {"size_m": [0.3, 0.3], "center_xy_m": [0.1, 0.0]}},
+  "simulation": {"world_count": 8},
+  "visualization": {"record_particles": false},
+  "episode": {"maximum_cycles": 20},
+  "search": {"lip_above_bottom_m": [-0.04, 0.09], "collection_cycles": 20, "collection_spread_unit": 0.15}
+}

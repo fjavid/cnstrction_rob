@@ -223,8 +223,14 @@ class Planner:
 
     def dataset_extra(self):
         """What a transitions file needs besides the transitions: the grid and the settled bed's mass map."""
-        return {"grid_lo": self.fields["grid"]["lo"], "grid_spacing": self.fields["grid"]["spacing"],
-                "scene_seed": self.config["simulation"]["seed"], "settled_thickness": self.settled_thickness}
+        extra = {"grid_lo": self.fields["grid"]["lo"], "grid_spacing": self.fields["grid"]["spacing"],
+                 "settled_thickness": self.settled_thickness}
+        if self.cylinder:
+            extra.update(settled_surface=self.fields["initial_surface"].astype(np.float32),
+                         energy_kind="quasi-static estimate, not measured consumption")
+        else:
+            extra["scene_seed"] = self.config["simulation"]["seed"]
+        return extra
 
     def commit(self, action):
         """Execute one cycle in world 0 from the decision state and make its end the new decision state.
@@ -267,8 +273,25 @@ def column_thickness(fields):
     return (fields["final_ratio"].sum(axis=2)*fields["grid"]["spacing"]).astype(np.float32)
 
 
-def transition(before, after, before_hole, after_hole, metrics, checks, action, held, source, run, world, index):
+def transition(before, after, before_hole, after_hole, metrics, checks, action, held, source, run, world, index,
+               *, cylinder=False, scene_seed=None):
     torque = np.abs(metrics["peak_delivered_torque_nm"])
+    if cylinder:
+        return {"source": source, "run": run, "world": world, "cycle": index, "held": held,
+                "scene_seed": scene_seed, "hole_depth_m": before_hole["target"]["depth_m"],
+                "action": None if action is None else [action[key] for key in dig.ACTION]+[action.get("top_z_m", np.nan)],
+                "thickness_before": column_thickness(before), "thickness_after": column_thickness(after),
+                "surface_before": before["final_surface"].astype(np.float32),
+                "surface_after": after["final_surface"].astype(np.float32),
+                "height_before": (before["final_surface"]-before["initial_surface"]).astype(np.float32),
+                "height_after": (after["final_surface"]-after["initial_surface"]).astype(np.float32),
+                "labels": {"estimated_pump_energy_j": metrics["estimated_pump_energy_j"],
+                           "peak_boom_torque_nm": float(torque[1]), "peak_stick_torque_nm": float(torque[2]),
+                           "peak_bucket_torque_nm": float(torque[3]),
+                           "removed_mass_kg": after_hole["removed_mass_kg"]-before_hole["removed_mass_kg"],
+                           "cylinder_fill_before": before_hole["cylinder_fill_fraction"],
+                           "cylinder_fill_after": after_hole["cylinder_fill_fraction"],
+                           "feasible": float(metrics["feasible"]), "valid_physics": float(checks["valid_physics"])}}
     return {"source": source, "run": run, "world": world, "cycle": index, "held": held,
             "action": None if action is None else [action[key] for key in (*dig.ACTION, "top_z_m")],
             "thickness_before": column_thickness(before), "thickness_after": column_thickness(after),
@@ -284,9 +307,11 @@ def transition(before, after, before_hole, after_hole, metrics, checks, action, 
                        "feasible": float(metrics["feasible"]), "valid_physics": float(checks["valid_physics"])}}
 
 
-def save_transitions(transitions, path, extra=None):
+def save_transitions(transitions, path, extra=None, *, cylinder=False):
     """Transitions as arrays in one .npz; the label names and sources go with them."""
     names = list(transitions[0]["labels"])
+    cylinder_arrays = {key: np.stack([t[key] for t in transitions]) for key in
+                       ("height_before", "height_after", "scene_seed", "hole_depth_m")} if cylinder else {}
     np.savez_compressed(path, source=np.array([t["source"] for t in transitions]), run=np.array([t["run"] for t in transitions]),
                         world=np.array([t["world"] for t in transitions]), cycle=np.array([t["cycle"] for t in transitions]),
                         held=np.array([t["held"] for t in transitions]),
@@ -296,6 +321,7 @@ def save_transitions(transitions, path, extra=None):
                         surface_before=np.stack([t["surface_before"] for t in transitions]),
                         surface_after=np.stack([t["surface_after"] for t in transitions]),
                         labels=np.array([[t["labels"][n] for n in names] for t in transitions]), label_names=np.array(names),
+                        **cylinder_arrays,
                         **(extra or {}))
 
 
@@ -421,6 +447,9 @@ def perturbed_heuristic(config, target, bounds, rng, spread):
 def collect(config, output, runs, seed):
     """Transitions for the surrogate: each run restores the saved bed, branches it and lets every world dig
     `collection_cycles` cycles, half with the perturbed heuristic and half with uniform random actions."""
+    if "cylinder_fill_fraction" in config["tolerances"]:
+        from .cylinder_collection import collect as collect_cylinder
+        return collect_cylinder(config, output, runs, seed)
     output = Path(output)
     started = time.perf_counter()
     planner = Planner(config, output)

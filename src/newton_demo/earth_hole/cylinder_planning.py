@@ -53,6 +53,7 @@ def stroke(action, fields, target, config, yaw):
 
 
 def run_plans(planner, plans, horizon, source, keep_going):
+    from .cylinder_collection import NoisyHeuristic
     assert len(plans) <= planner.worlds
     given = len(plans)
     plans = list(plans)+[None]*(planner.worlds-given)
@@ -63,15 +64,23 @@ def run_plans(planner, plans, horizon, source, keep_going):
     fields, holes = [planner.fields]*planner.worlds, [planner.hole]*planner.worlds
     active = [plan is not None for plan in plans]
     rows = [{"actions": [], "cycles": [], "completed": value, "notes": []} for value in active]
+    sources = [source]*planner.worlds if isinstance(source, str) else list(source)
+    run_id = len({t["run"] for t in planner.transitions})
     for index in range(horizon or config["search"]["horizon_cycles"]):
+        if keep_going and not any(active):
+            break
+        attempted = active.copy()
         yaws = episode.state0.joint_q.numpy().reshape(planner.worlds, 4)[:, 0].copy()
-        references, held = [], []
+        references, held, actions = [], [], []
         for world, plan in enumerate(plans):
             pose = [*config["motion"]["park_pose"][:3], float(yaws[world])]
             reference = motion.build([{"name": "hold", "duration_s": float(planner.hold["times"][-1]),
                                        "points": [pose, pose]}], config)
             idle = True
+            action = None
             if active[world]:
+                if isinstance(plan, NoisyHeuristic):
+                    plan.yaw = float(yaws[world])
                 action = plan(index, fields[world], holes[world]) if callable(plan) else plan[index]
                 try:
                     assert action is not None, "no stroke"
@@ -81,9 +90,11 @@ def run_plans(planner, plans, horizon, source, keep_going):
                     rows[world]["notes"].append(f"cycle {index+1}: {error}")
                 else:
                     rows[world]["actions"].append(details)
+                    action = details
                     idle = False
             references.append(reference)
             held.append(idle)
+            actions.append(action)
         records, movements, checks, kg = dig_step(episode, references, removed)
         episode.mpm.check_sparse_grid_rebuild_status()
         ledger = planner.ledger
@@ -98,9 +109,10 @@ def run_plans(planner, plans, horizon, source, keep_going):
         write_json(planner.output/"planning_ledger.json", finite_json(ledger))
         after = records["rest_after"]
         for world, plan in enumerate(plans):
-            if plan is None:
+            if plan is None or (keep_going and not attempted[world]):
                 continue
             started = time.perf_counter()
+            before, before_hole = fields[world], holes[world]
             hole, fields[world] = cylinder_fill(planner.bed, after["particles"][world], planner.masses, config, removed[world])
             ledger["metric_seconds"] += time.perf_counter()-started
             holes[world] = hole
@@ -110,18 +122,35 @@ def run_plans(planner, plans, horizon, source, keep_going):
                      for key in ("dig", "rest_before", "rest_after")]
             clearance = outline_clearance(np.concatenate(poses), config)
             movement, check = movements[world], checks[world]
+            if held[world]:
+                # A rejected stroke rests an empty bucket, just like removal's
+                # holds: zero moving-body impulse cannot normalize bed drift.
+                dig_valid = not set(check["dig"]["invalid_reasons"])-{"unaccounted_soil_momentum"}
+                check = dict(check, valid_physics=dig_valid and check["rest_valid_physics"])
             feasible = movement["feasible"] and clearance["clear"] and not held[world]
             ok = feasible and check["valid_physics"] and check["settled"]
             if not ok:
                 rows[world]["completed"] = False
                 active[world] = keep_going and check["valid_physics"]
+            planner.transitions.append(planning.transition(
+                before, fields[world], before_hole, hole, dict(movement, feasible=feasible), check,
+                actions[world], held[world], sources[world], run_id, world, index,
+                cylinder=True, scene_seed=config["simulation"]["seed"]))
+            if isinstance(plan, NoisyHeuristic) and not held[world]:
+                plan.observe(movement)
             rows[world]["cycles"].append({"motion": movement, "soil_checks": check, "held": held[world],
                 "feasible": feasible, "valid_physics": check["valid_physics"], "settled": check["settled"],
                 "actual_clearance": clearance, "removed_mass_kg": float(kg[world]),
                 "estimated_pump_energy_j": movement["estimated_pump_energy_j"],
                 "cylinder_fill_fraction": hole["cylinder_fill_fraction"]})
+            if isinstance(plan, NoisyHeuristic):
+                rows[world]["cycles"][-1].update(load_limit_retries=plan.load_limit_retries,
+                    planned_load_limit_l_m=plan.planned_load_limit, next_load_limit_l_m=plan.load_limit)
         # A timeout still leaves the full charge for every completed simulation batch.
         write_json(planner.output/"planning_ledger.json", finite_json(ledger))
+        if keep_going:
+            planning.save_transitions(planner.transitions, planner.output/"transitions.npz",
+                                      planner.dataset_extra(), cylinder=True)
     for world, row in enumerate(rows[:given]):
         if plans[world] is None:
             continue
