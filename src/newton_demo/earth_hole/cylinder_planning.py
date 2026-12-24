@@ -1,4 +1,4 @@
-"""Cylinder CEM: persistent execution, candidate-local removal and counted Newton work."""
+"""Cylinder planners: persistent execution, candidate-local removal and counted Newton work."""
 
 import copy
 import json
@@ -205,7 +205,7 @@ def report(output):
     if final_rest:
         feasible &= final_rest["feasible"]
         valid &= final_rest["valid_physics"]
-    result = {"method": "cem_mpc", "complete": terminal is not None, "worlds": run["config"]["simulation"]["world_count"],
+    result = {"method": run.get("method", "cem_mpc"), "complete": terminal is not None, "worlds": run["config"]["simulation"]["world_count"],
               "stop_reason": terminal["stop_reason"] if terminal else "partial_saved_decisions",
               "executed_cycles": len(executed), "cycle_budget": run["config"]["episode"]["maximum_cycles"],
               "decisions": decisions, "final_hole": final, "feasible": feasible, "valid_physics": valid,
@@ -214,32 +214,59 @@ def report(output):
               "estimated_energy_per_kg_removed_j": energy/removed if removed else None, "energy_kind": ENERGY_KIND,
               "final_rest": final_rest, "ledger": json.loads((output/"planning_ledger.json").read_text()),
               "source_sha256": run["source_sha256"]}
+    if result["method"] == "heightnet_mpc":
+        from .heightnet_planning import ranking_summary
+        result["ranking_gate"] = ranking_summary(decisions)
+        result["model"] = run["model"]
+        # A partial/interrupted report is useful evidence, not a completed pilot.
+        result["pilot_gate_passed"] = bool(terminal and result["ranking_gate"]["ranks_better_than_chance"])
     write_json(output/"summary.json", finite_json(result))
     return result
 
 
-def run_episode(config, output, seed=0):
+def run_episode(config, output, seed=0, *, heightnet_model=None):
     require_weight(config)
     config, output = copy.deepcopy(config), Path(output)
     assert not (output/"episode.json").exists(), "Use a fresh output folder"
-    sources = planning.source_hashes()
     started = time.perf_counter()
+    model_info = {}
+    if heightnet_model is not None:
+        begin = time.perf_counter()
+        import hashlib
+        from . import heightnet, heightnet_planning
+        assert config["search"]["horizon_cycles"] == 1, "HeightNet plans one trained cycle at a time"
+        heightnet.torch.set_num_threads(4)
+        ensemble, _ = heightnet.load_ensemble(heightnet_model, device="cpu")
+        model_info = {"method": "heightnet_mpc", "model": {
+            "path": str(Path(heightnet_model).resolve()),
+            "sha256": hashlib.sha256((Path(heightnet_model)/"ensemble.pt").read_bytes()).hexdigest(),
+            "members": len(ensemble.members), "device": "cpu", "threads": 4}}
+        model_seconds = time.perf_counter()-begin
+    sources = planning.source_hashes()  # Includes the learned modules after their import.
     planner = planning.Planner(config, output)
+    if heightnet_model is not None:
+        planner.ledger.update(model_load_seconds=model_seconds, online_search_seconds=0.,
+                              model_plan_evaluations=0, model_member_evaluations=0,
+                              newton_verification_seconds=0.)
     (output/"decisions").mkdir()
     write_json(output/"config.json", config)
     write_json(output/"episode.json", {"config": config, "seed": seed, "initial_hole": planner.hole,
-               "source_sha256": sources, "energy_kind": ENERGY_KIND})
+               "source_sha256": sources, "energy_kind": ENERGY_KIND, **model_info})
     write_json(output/"planning_ledger.json", planner.ledger)
     budget, horizon = config["episode"]["maximum_cycles"], config["search"]["horizon_cycles"]
     stop = "cycle_budget"
     for index in range(budget):
         config["search"]["horizon_cycles"] = min(horizon, budget-index)
         begin, before = time.perf_counter(), planner.ledger["world_cycles"]
-        selected, history, rejected = planning.cem_open(planner, seed+index)
+        if heightnet_model is None:
+            selected, history, rejected = planning.cem_open(planner, seed+index)
+            detail = {"history": history, "analytic_rejections": rejected}
+        else:
+            selected, detail = heightnet_planning.decide(planner, ensemble, seed+index)
         decision = {"decision": index, "horizon_cycles": config["search"]["horizon_cycles"],
                     "latency_seconds": time.perf_counter()-begin,
                     "newton_world_cycles_planning": planner.ledger["world_cycles"]-before,
-                    "history": history, "analytic_rejections": rejected, "selected_plan": selected,
+                    **detail, "selected_plan": selected,
                     "executed_action": None, "executed": None}
         if selected is None:
             stop = "no_verified_plan"
@@ -256,7 +283,8 @@ def run_episode(config, output, seed=0):
                 stop = "hole_passes"
         write_json(output/"decisions"/f"{index+1:03d}.json", finite_json(decision))
         report(output)
-        print(f"CEM decision {index+1}: {stop}, fill {planner.hole['cylinder_fill_fraction']:.4f}, "
+        name = "HeightNet" if heightnet_model is not None else "CEM"
+        print(f"{name} decision {index+1}: {stop}, fill {planner.hole['cylinder_fill_fraction']:.4f}, "
               f"{planner.ledger['world_cycles']} world-cycles", flush=True)
         if stop != "cycle_budget":
             break
@@ -298,7 +326,7 @@ def reexecute(run, output):
             ("rest_before", last["records"]["hold_references"][0], last["movements"][0]["rests"][0]),
             ("rest_after", last["records"]["hold_references"][0], last["movements"][0]["rests"][1])]):
             save_cycle(output, f"cycle_{index+1:03d}_{step}_{key}", config, reference, last["records"][key], movement,
-                       f"Cylinder CEM, cycle {index+1}, {key}",
+                       f"Cylinder {original.get('method', 'cem_mpc')}, cycle {index+1}, {key}",
                        extra={"statics": np.array(planner.episode.statics), "initial_particles": planner.bed})
     result = {"identical": all(value == 0 for row in differences for value in row.values()),
               "cycle_differences": differences, "ledger": planner.ledger, "source": str(run),

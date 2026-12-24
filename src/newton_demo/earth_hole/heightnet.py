@@ -124,15 +124,15 @@ class Ensemble:
         convert = lambda a: torch.as_tensor(a, dtype=parameter.dtype, device=parameter.device)
         return convert(images), convert(action), {k: convert(v) for k, v in self.norm.items()}
 
-    def predict(self, images, action):
-        """Physical predictions, member axis first; third output is probability."""
+    def predict(self, images, action, *, return_logits=False):
+        """Physical predictions, member axis first; probability (or raw logit for planning)."""
         images, action, n = self.tensors(images, action)
         images = (images-n["image_mean"])/n["image_scale"]
         action = 2*(action-n["action_low"])/n["action_width"]-1  # no clipping; preserve gradients
         outputs = [member(images, action) for member in self.members]
         field, scalars, logits = [torch.stack(items) for items in zip(*outputs)]
         return (field*n["field_scale"]+n["field_mean"],
-                scalars*n["scalar_scale"]+n["scalar_mean"], logits.sigmoid())
+                scalars*n["scalar_scale"]+n["scalar_mean"], logits if return_logits else logits.sigmoid())
 
 
 def bootstrap(data, train, seed):

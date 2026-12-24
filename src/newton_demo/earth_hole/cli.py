@@ -22,6 +22,7 @@ def main():
     parser.add_argument("--runs", type=int, default=4, help="collect: restored-bed runs, each one transition per world and cycle")
     parser.add_argument("--dataset", type=Path, action="append", help="train or validate --check collection/heightnet: transitions.npz files (repeatable)")
     parser.add_argument("--model", choices=["surrogate", "heightnet"], default="surrogate", help="train: first-study MLP or cylinder height model")
+    parser.add_argument("--model-dir", type=Path, help="compare --methods heightnet_mpc: folder containing ensemble.pt")
     parser.add_argument("--device", default="cpu", help="heightnet: torch device")
     parser.add_argument("--epochs", type=int, default=80, help="heightnet: maximum epochs per member")
     parser.add_argument("--worlds", default="1,4,8,16,32", help="benchmark: world counts")
@@ -126,10 +127,18 @@ def main():
     if args.command == "compare":
         if "cylinder_fill_fraction" in config["tolerances"]:
             from .cylinder_planning import report, run_episode
-            assert args.methods == "cem_mpc", "Cylinder comparison currently supports --methods cem_mpc"
-            result = report(args.output/"cem_mpc") if args.report_only else run_episode(config, args.output/"cem_mpc", args.seed)
+            assert args.methods in ("cem_mpc", "heightnet_mpc"), "Cylinder comparison supports cem_mpc or heightnet_mpc"
+            if args.report_only:
+                result = report(args.output/args.methods)
+            elif args.methods == "heightnet_mpc":
+                assert args.model_dir is not None, "heightnet_mpc requires --model-dir DIR"
+                result = run_episode(config, args.output/args.methods, args.seed, heightnet_model=args.model_dir)
+            else:
+                result = run_episode(config, args.output/"cem_mpc", args.seed)
             print(json.dumps({key: result[key] for key in ("stop_reason", "executed_cycles", "task_success",
                              "estimated_energy_per_kg_removed_j", "ledger")}, indent=2))
+            if args.methods == "heightnet_mpc":
+                print(json.dumps({key: result[key] for key in ("ranking_gate", "pilot_gate_passed")}, indent=2))
             sys.exit(0 if result["feasible"] and result["valid_physics"] else 1)
         from .planning import compare
         methods = args.methods.split(",")

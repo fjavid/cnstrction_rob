@@ -2306,3 +2306,78 @@ PYTHONPATH=src python -m newton_demo.earth_hole.cli validate --check heightnet \
 
 Tests pass outside the sandbox (13 passed); `train` on the 1,120-transition
 synthetic set took 452 s wall on the Mac CPU (3 members).
+
+## Cylinder HeightNet planner pilot (Batch 10)
+
+`heightnet_shallow.json` plans one cycle, verifies at most eight distinct actions
+in the eight Newton worlds, executes the best completed candidate by true
+`energy / 5000 + 100 * fill`, then replans. Fewer distinct candidates leave held
+slots; every slot is charged. Weight 100 is provisional, as in the CEM reference.
+**Seed correction:** the saved configs for CEM 12897406 and heuristic 12816196
+use **scene seed 42**. CEM's **search seed is 0**. This pilot matches both;
+the task prompt called the scene seed 0. The old configs/results are unchanged.
+
+The model adds its cycle delta to the current absolute surface. For each member,
+fill is the footprint-weighted height clipped between cylinder bottom and top,
+divided by depth. Clipping uses `w * (softplus((z-bottom)/w) -
+softplus((z-top)/w))`, `w=0.0005 m`, with the metric's fractional XY coverage.
+The bound against sharp height-field fill is `w*log(2)/depth`: 0.003466 at
+0.10 m depth (tests allow 0.0035 absolute fill). Loose soil above an unsupported
+gap is absent from this approximation; Newton's particle metric remains decisive.
+
+The searched score is `mean(E)/5000 + 100*mean(F) +
+10*mean(softplus(-logit)) + 100*(sqrt(mean((F-mean(F))^2)+1e-12)-1e-6)`.
+Adam uses 32 interior uniform starts, 60 steps, learning rate 0.08 and sigmoid
+unit coordinates. Starts and endpoints compete for a shortlist with pairwise
+maximum coordinate distance >0.05. Entry top is recomputed from the current
+terrain using the cylinder stroke's wide bucket profile. Its grid-bin maximum
+is locally constant in action, with discontinuities at bin/mask boundaries.
+Horizon one avoids composing unverified images beyond the one-cycle training.
+
+`summary.json/ranking_gate` compares only completed, finite candidates in
+shortlists with at least two such candidates. Lowest predicted full score wins
+if it has the lowest verified cylinder score. Predicted ties choose the first
+shortlist member; tied verified minima all win, with chance expectation
+`number_of_tied_minima / eligible_count`. Spearman uses average ranks; constant
+ranks contribute zero. **Pass: win count strictly exceeds summed chance AND
+mean Spearman > 0.** No eligible shortlists fails. `pilot_gate_passed` additionally
+requires a terminal report. Each decision saves both scores for every candidate.
+
+```bash
+# Orchestrator: run outside the torch-crashing sandbox, CPU only, before submission.
+PYTHONPATH=src ~/.venvs/newton312/bin/python -m pytest -q -rs --durations=10 \
+  tests/test_earth_hole_v2_heightnet_planning.py tests/test_earth_hole_v2_heightnet.py
+
+# On a GPU workstation/allocation with the copied, validated model folder:
+PYTHONPATH=src python -m newton_demo.earth_hole.cli compare --methods heightnet_mpc \
+  --model-dir /path/to/model --config configs/earth_hole_v2/heightnet_shallow.json \
+  --seed 0 --output tmp/heightnet_shallow
+PYTHONPATH=src python -m newton_demo.earth_hole.cli compare --methods heightnet_mpc --report-only \
+  --config configs/earth_hole_v2/heightnet_shallow.json --output tmp/heightnet_shallow
+PYTHONPATH=src python -m newton_demo.earth_hole.cli reexecute \
+  --run tmp/heightnet_shallow/heightnet_mpc --output tmp/heightnet_recorded
+
+# Narval is offline until 2027-01-05. Ready to submit then; not submitted during implementation.
+sbatch scripts/narval/heightnet_shallow.sbatch /path/to/copied/model
+```
+
+At 90 s/world-cycle, verification costs `8*90=720 s`. `Planner.commit` executes
+world 0 but also simulates seven held companions, costing another 720 s, not
+90 s. Twenty decisions cost 320 world-cycles / 28,800 s / **8 A100 hours**,
+plus CPU search and setup. With eight shortlisted actions, one decision evaluates
+the ensemble `32*61+8=1960` times (5880 member evaluations for three members).
+Model timings remain unmeasured. The ledger includes `online_search_seconds`,
+`model_plan_evaluations`, `model_member_evaluations`, `model_load_seconds`,
+`newton_verification_seconds`, and CEM's existing Newton timing/world-cycle fields.
+Verification wall time overlaps those component timings; do not add it twice.
+
+The job requests **20:10:00**: 9000 s CPU tests, 1800 s GPU continuation,
+36,600 s episode (25% Newton margin + 600 s setup/model allowance), 18,600 s
+recording re-execution, 6000 s video and 600 s reporting. Tests fail before any
+episode; the copied model must include an accepted `checks.json`. An EXIT trap
+writes `exit_code.txt`. Outputs go to
+`$SCRATCH/earth_hole_v2/heightnet_shallow_<jobid>/`; scalar reporting runs after
+an episode timeout and before replay/video. Replay compute is separate, and
+video requires exact scalar reproduction. Inspect the gate even if exit code
+is zero. The real pilot, measured cost, and final study manifest remain pending;
+CPU/synthetic tests cannot establish the learned model's planning gate.

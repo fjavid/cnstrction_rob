@@ -1,0 +1,20 @@
+{
+  "extends": "heuristic_shallow.json",
+  "note": "HeightNet pilot, 0.3 x 0.10 m cylinder. Scene seed 42 matches the SAVED configs of CEM 12897406 and heuristic 12816196; CEM's search seed was 0, not its scene seed. Run this pilot with search seed 0 too. Weight 100 is provisional, matching the CEM reference. Horizon one matches one-cycle training and avoids composing unverified images. CPU Adam: 32 uniform interior starts, 60 steps, learning rate 0.08 through sigmoid unit coordinates; retain starts and endpoints, shortlist at most 8 with L-infinity distance > 0.05. Fewer distinct candidates leave held verification worlds; all 8 slots are charged. Entry top is recomputed from the current terrain with the cylinder stroke's widened bucket profile (piecewise constant grid-bin derivative). Predicted fill uses 0.5 mm softplus clipping. Score is ensemble mean energy / 5000 + 100 * mean fill + 10 * mean softplus(-feasibility logit) + 100 * smooth population std(fill). Execute the lowest true-score completed candidate and replan; execution holds seven companion worlds and charges all eight. Ensemble disagreement is uncalibrated. Energy is a quasi-static estimate, not measured consumption.",
+  "simulation": {"world_count": 8, "seed": 42},
+  "visualization": {"record_particles": false},
+  "search": {
+    "horizon_cycles": 1,
+    "energy_reference_j": 5000.0,
+    "cylinder_fill_penalty_weight": 100.0
+  },
+  "heightnet_search": {
+    "starts": 32,
+    "steps": 60,
+    "learning_rate": 0.08,
+    "shortlist": 8,
+    "distinct_distance_unit": 0.05,
+    "fill_clip_width_m": 0.0005,
+    "penalties": {"infeasible": 10.0, "uncertainty": 100.0}
+  }
+}
