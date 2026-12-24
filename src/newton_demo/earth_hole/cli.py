@@ -11,7 +11,7 @@ from .config import load_config
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["validate", "diagnose", "simulate", "replay", "sweep", "compare", "collect", "train", "benchmark", "reexecute", "study"])
-    parser.add_argument("--check", choices=["target", "cylinder", "contact", "pilot", "numerics", "soils", "strokes", "continuation", "episodes", "surrogate", "artifacts", "removal", "lip", "collection"], default="target")
+    parser.add_argument("--check", choices=["target", "cylinder", "contact", "pilot", "numerics", "soils", "strokes", "continuation", "episodes", "surrogate", "artifacts", "removal", "lip", "collection", "heightnet"], default="target")
     parser.add_argument("--stage", choices=["reproduce", "variability", "repair", "sweep", "scenes", "leak", "geometry", "depth", "qualify", "watertight"])
     parser.add_argument("--config", type=Path)
     parser.add_argument("--output", type=Path)
@@ -20,7 +20,10 @@ def main():
     parser.add_argument("--methods", default="heuristic,cem_open", help="compare: comma-separated methods")
     parser.add_argument("--seed", type=int, default=0, help="compare: search seed (the scene seed is simulation.seed); collect: action seed; train: split and initialization seed")
     parser.add_argument("--runs", type=int, default=4, help="collect: restored-bed runs, each one transition per world and cycle")
-    parser.add_argument("--dataset", type=Path, action="append", help="train or validate --check collection: transitions.npz files (repeatable)")
+    parser.add_argument("--dataset", type=Path, action="append", help="train or validate --check collection/heightnet: transitions.npz files (repeatable)")
+    parser.add_argument("--model", choices=["surrogate", "heightnet"], default="surrogate", help="train: first-study MLP or cylinder height model")
+    parser.add_argument("--device", default="cpu", help="heightnet: torch device")
+    parser.add_argument("--epochs", type=int, default=80, help="heightnet: maximum epochs per member")
     parser.add_argument("--worlds", default="1,4,8,16,32", help="benchmark: world counts")
     parser.add_argument("--repeats", type=int, default=3, help="benchmark: fresh processes per world count")
     parser.add_argument("--report-only", action="store_true", help="study: rebuild the tables from finished episodes")
@@ -53,6 +56,16 @@ def main():
             print(json.dumps({key: result[key] for key in ("cycles", "frames", "decoded_frames", "video")}, indent=2))
         return
     assert args.output is not None, "--output is required"
+    if (args.command == "train" and args.model == "heightnet") or (args.command == "validate" and args.check == "heightnet"):
+        from . import heightnet
+        assert args.dataset, "heightnet needs at least one --dataset"
+        if args.command == "train":
+            result = heightnet.train(args.dataset, args.output, seed=args.seed, epochs=args.epochs, device=args.device)
+            print(json.dumps({k: result[k] for k in ("training_seconds", "parameters_per_member", "metrics", "gradient_check")}, indent=2))
+        else:
+            result = heightnet.check(args.dataset, args.output, seed=args.seed, epochs=args.epochs, device=args.device)
+            print(json.dumps({k: result[k] for k in ("accepted", "conclusion", "test", "gradient_check")}, indent=2))
+        return
     if args.command == "sweep":
         # Batch 6 runs; `validate` with the same --check reads them.
         if args.check in ("numerics", "continuation"):

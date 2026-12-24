@@ -2238,3 +2238,71 @@ removal holds; energy is a quasi-static estimate, not measured consumption.
 shape `(N,)`. File metadata are `grid_lo` `(3,)`, `grid_spacing` scalar,
 `settled_surface` and `settled_thickness` `(80,80)`, and scalar `energy_kind`.
 The first study keeps its original transition fields and labels.
+
+## Cylinder height model (Batch 9, CPU)
+
+Once the Narval Batch 8 NPZ files are copied locally, pass every file together
+in the same order to both commands. Training needs no Newton rollout or GPU.
+The local venv has torch 2.16.0; Narval's venv has CPU torch 2.9.1. The code
+uses APIs available in both. `--device cpu` is the default; another torch device
+can be selected when available.
+
+```bash
+source ~/.venvs/newton312/env.sh
+source ~/.venvs/newton312/bin/activate
+PYTHONPATH=src python -m newton_demo.earth_hole.cli train --model heightnet \
+  --dataset /path/to/A/transitions.npz --dataset /path/to/B/transitions.npz \
+  --output tmp/heightnet --seed 0
+PYTHONPATH=src python -m newton_demo.earth_hole.cli validate --check heightnet \
+  --dataset /path/to/A/transitions.npz --dataset /path/to/B/transitions.npz \
+  --output tmp/heightnet
+```
+
+`train` writes `ensemble.pt` and `training.json`. `validate` loads that model
+(or trains one if absent), refits the pooled MLP reference, fits the 25/50/100%
+learning curve, and writes `checks.json`, `errors_by_cycle.png` and
+`learning_curve.png`. Reuse the original dataset order: the saved SHA-256 list
+must match. Validation uses the checkpoint's training settings; `--seed` and
+`--epochs` apply only when training a new checkpoint. Use a new output folder
+for a different experiment. Default training is three members, at most 80
+epochs each, patience 12, batches of 32, and four CPU threads. Checking costs
+additional fits for the reference and the two smaller training sets.
+
+The encoder-decoder has 80/40/20-cell resolutions and 6/12/24 channels,
+skip connections, smooth SiLU activations and action FiLM at the bottleneck:
+15,037 parameters per member (45,111 across three members). Inputs are the
+height change from the settled bed, the settled surface, five action values,
+and fixed coordinate planes. The settled surface recovers absolute terrain z
+because the bottom and entry heights are absolute. No target, cylinder fill,
+cycle, thickness or future image enters the model. Action normalization uses
+one fixed union of the three frozen search boxes, at nominal bed surface
+z=0.26 m; entry top uses the bed's vertical extent. Values are not clipped.
+
+Splits match `check_collection` at seed 0: whole `(file, run, world)`
+trajectories, 70/15/15. Bootstraps also sample whole training trajectories.
+Feasibility uses every non-held valid-physics row; image and scalar regression
+use only feasible rows. Input scales use training rows, target scales use
+feasible training rows. The MLP reuses the first study's two-layer, width-256
+network, with 4x4 pooling to cover the entire image and bilinear upsampling.
+All three methods are scored on identical feasible rows and all 80x80 cells;
+the changed-cell diagnostic selects actual changes greater than 1 micrometre.
+No-change's scalar/feasibility references predict training means. Acceptance
+requires strictly lower full-image RMSE than both references at every test
+cycle index. A missing score fails acceptance. `checks.json` says plainly
+when the model is not accurate enough. The gradient check compares autograd
+with central differences of the model in float64; it tests a dimensionless
+sum of predicted scalar heads, not a simulator gradient or planner objective.
+
+Synthetic smoke data (1,120 transitions, 56 trajectories, 20 cycles) and timing:
+
+```bash
+PYTHONPATH=src python -m newton_demo.earth_hole.heightnet_synthetic \
+  --output /tmp/heightnet_smoke/transitions.npz
+PYTHONPATH=src python -m newton_demo.earth_hole.cli train --model heightnet \
+  --dataset /tmp/heightnet_smoke/transitions.npz --output /tmp/heightnet_smoke/model
+PYTHONPATH=src python -m newton_demo.earth_hole.cli validate --check heightnet \
+  --dataset /tmp/heightnet_smoke/transitions.npz --output /tmp/heightnet_smoke/model
+```
+
+Tests pass outside the sandbox (13 passed); `train` on the 1,120-transition
+synthetic set took 452 s wall on the Mac CPU (3 members).
